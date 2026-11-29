@@ -292,7 +292,15 @@ impl SecretStore {
         if let Some(error) = shared_error {
             log::warn!("shared keychain delete failed: {error}");
         }
-        legacy?;
+        if is_shared_slot(user) {
+            // 共有スロットの正は data protection keychain。旧 file-based の後始末は
+            // best-effort（CI の Linux のように keyring が使えない環境でも削除を成功させる）。
+            if let Err(error) = legacy {
+                log::warn!("legacy keychain delete failed (ignored): {error}");
+            }
+        } else {
+            legacy?;
+        }
         cache_remove(&cache_key(self.service.as_ref(), user));
         Ok(())
     }
