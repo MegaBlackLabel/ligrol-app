@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- macOS: アプリ本体と `ligrol-mcp` が **data protection keychain** の共有グループ
+  （`98246DV5S4.com.megablacklabel.ligrol.shared`）で DB 鍵と pack ルート鍵を共有するようにした。
+  初回起動時に旧 file-based keychain から自動移行し、以後 MCP は Keychain の許可プロンプト
+  無しで本棚を読める。署名用の provisioning profile 2 本
+  （`MACOS_APP_PROVISION` / `MACOS_MCP_PROVISION`）を CI で埋め込む。
+- 開発専用: `LIGROL_AI_ALLOW_FILE_KEYCHAIN=1` を付けると、署名の無い開発ビルドの MCP が
+  旧 file-based keychain を読める（macOS の許可ダイアログが出る）。
+
+### Changed
+
+- macOS の `ligrol-mcp` を app-like bundle
+  （`Ligrol.app/Contents/Library/Helpers/ligrol-mcp.app`）に同梱するようにした。
+  非バンドルの実行ファイルでは provisioning profile を埋め込めないため。
+  MCP クライアントの `command` パスが変わる（アプリの設定 →「AI / MCP」でコピーできる）。
+
 ## [0.3.12] - 2026-11-29
 
 ### Added

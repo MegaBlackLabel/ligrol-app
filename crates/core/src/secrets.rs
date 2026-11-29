@@ -4,8 +4,14 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+#[cfg(target_os = "macos")]
+mod shared;
+#[cfg(target_os = "macos")]
+use shared::DataProtectionKeychain;
 
 /// テスト用スイッチ: keychain に触れず、プロセス内メモリだけで完結させる。
 ///
@@ -52,6 +58,38 @@ fn cache_remove(key: &str) {
 }
 
 pub const SERVICE: &str = "com.megablacklabel.ligrol";
+
+/// macOS の data protection keychain で、アプリ本体と `ligrol-mcp` が共有するグループ。
+///
+/// Developer ID の provisioning profile は `98246DV5S4.*`（Team ID 接頭辞付き）を
+/// ワイルドカードで許可するため、portal 側で capability を有効化する必要はない。
+/// 署名時に `keychain-access-groups` entitlement で同じ名前を書くこと。
+pub const KEYCHAIN_GROUP: &str = "98246DV5S4.com.megablacklabel.ligrol.shared";
+
+/// MCP が読むスロットか（data protection keychain に置く対象）。
+///
+/// MCP が必要とするのは DB 鍵（`owner_sub` と本文の復号）と pack ルート鍵
+/// （表紙の復号）だけ。セッション鍵などアプリ専用のものは file-based keyring に残す。
+pub fn is_shared_slot(user: &str) -> bool {
+    user == USER_DB_KEY || user.starts_with(PACK_ROOT_KEY_PREFIX)
+}
+
+/// 共有スロットの保存先（macOS の data protection keychain）。テストで差し替える。
+pub(crate) trait SharedKeychain: Send + Sync {
+    fn load(&self, user: &str) -> Result<Option<String>, SecretError>;
+    fn save(&self, user: &str, secret: &str) -> Result<(), SecretError>;
+    fn delete(&self, user: &str) -> Result<(), SecretError>;
+}
+
+#[cfg(target_os = "macos")]
+fn platform_shared_keychain() -> Option<Arc<dyn SharedKeychain>> {
+    Some(Arc::new(DataProtectionKeychain))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn platform_shared_keychain() -> Option<Arc<dyn SharedKeychain>> {
+    None
+}
 pub const USER_TECHBOOKFEST: &str = "techbookfest";
 pub const USER_GOOGLE: &str = "google";
 /// 取得済み Google プロフィール（`sub` 等）の保存キー。
@@ -87,7 +125,15 @@ pub enum SecretError {
 
 #[derive(Clone)]
 pub struct SecretStore {
-    service: &'static str,
+    /// keyring のサービス名。テストでは一意な名前を Owned で持つ。
+    service: std::borrow::Cow<'static, str>,
+    /// 共有スロットの保存先（macOS の data protection keychain）。
+    shared: Option<Arc<dyn SharedKeychain>>,
+    /// 旧 file-based keyring へのフォールバックと移行を許可する（アプリ本体）。
+    /// MCP は false（プロンプトを出さず fail-closed）。
+    migrate_legacy: bool,
+    /// このインスタンスがメモリだけを使うか（テスト / サンプルモード）。
+    memory: bool,
 }
 
 impl Default for SecretStore {
@@ -97,8 +143,44 @@ impl Default for SecretStore {
 }
 
 impl SecretStore {
+    /// アプリ本体用。共有スロットは data protection keychain に置き、
+    /// 旧 file-based の値を 1 回だけ移行する。
     pub fn new() -> Self {
-        Self { service: SERVICE }
+        Self::with_mode(true)
+    }
+
+    /// MCP（AI）用。共有スロットは data protection keychain だけを見る。
+    /// 旧 file-based keyring を読むと許可プロンプトが出るため、触らない。
+    pub fn new_ai() -> Self {
+        Self::with_mode(false)
+    }
+
+    fn with_mode(migrate_legacy: bool) -> Self {
+        Self {
+            service: std::borrow::Cow::Borrowed(SERVICE),
+            shared: platform_shared_keychain(),
+            migrate_legacy,
+            memory: Self::memory_only(),
+        }
+    }
+
+    /// テスト用: 共有バックエンドを差し替え、グローバルのメモリ設定に左右されない。
+    ///
+    /// サービス名もテストごとに一意にする（プロセス内キャッシュは service:user で
+    /// 共有されるため、同じ名前だと並列テスト同士で値を取り違える）。
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        shared: Option<Arc<dyn SharedKeychain>>,
+        migrate_legacy: bool,
+    ) -> Self {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        Self {
+            service: std::borrow::Cow::Owned(format!("{SERVICE}.test.{seq}")),
+            shared,
+            migrate_legacy,
+            memory: false,
+        }
     }
 
     /// 以降の `load` / `save` / `delete` を keychain ではなくプロセス内メモリで
@@ -112,54 +194,135 @@ impl SecretStore {
     }
 
     pub fn save(&self, user: &str, secret: &str) -> Result<(), SecretError> {
-        if Self::memory_only() {
-            cache_put(cache_key(self.service, user), Some(secret.to_string()));
+        if self.memory {
+            cache_put(cache_key(self.service.as_ref(), user), Some(secret.to_string()));
             return Ok(());
         }
-        let entry = keyring::Entry::new(self.service, user)
-            .map_err(|e| SecretError::Keyring(e.to_string()))?;
-        entry
-            .set_password(secret)
-            .map_err(|e| SecretError::Keyring(e.to_string()))?;
-        cache_put(cache_key(self.service, user), Some(secret.to_string()));
+        if is_shared_slot(user)
+            && let Some(shared) = &self.shared
+        {
+            match shared.save(user, secret) {
+                Ok(()) => {
+                    cache_put(cache_key(self.service.as_ref(), user), Some(secret.to_string()));
+                    return Ok(());
+                }
+                Err(error) => {
+                    if !self.migrate_legacy {
+                        return Err(error);
+                    }
+                    // 署名 entitlement の無い開発ビルドなどでは data protection keychain を
+                    // 使えない。アプリ本体だけは従来どおり file-based に退避する
+                    // （MCP は移行しないので、この場合 MCP からは読めない = fail-closed）。
+                    log::warn!("shared keychain unavailable, using file keychain: {error}");
+                }
+            }
+        }
+        self.legacy_save(user, secret)?;
+        cache_put(cache_key(self.service.as_ref(), user), Some(secret.to_string()));
         Ok(())
     }
 
     pub fn load(&self, user: &str) -> Result<Option<String>, SecretError> {
-        let key = cache_key(self.service, user);
+        let key = cache_key(self.service.as_ref(), user);
         if let Some(hit) = cache_get(&key) {
             return Ok(hit);
         }
-        if Self::memory_only() {
+        if self.memory {
             return Ok(None);
         }
-        let entry = keyring::Entry::new(self.service, user)
-            .map_err(|e| SecretError::Keyring(e.to_string()))?;
-        let value = match entry.get_password() {
-            Ok(secret) => Some(secret),
-            Err(keyring::Error::NoEntry) => None,
-            // 一過性の失敗は覚えない（次回に再試行させる）
-            Err(e) => return Err(SecretError::Keyring(e.to_string())),
-        };
+        if is_shared_slot(user)
+            && let Some(shared) = &self.shared
+        {
+            match shared.load(user) {
+                Ok(Some(value)) => {
+                    cache_put(key, Some(value.clone()));
+                    return Ok(Some(value));
+                }
+                Ok(None) => {
+                    if !self.migrate_legacy {
+                        cache_put(key, None);
+                        return Ok(None);
+                    }
+                    // 初回起動時: 旧 file-based に値があれば data protection keychain へ
+                    // 移してから返す。以後 MCP もプロンプト無しで読める。
+                    let legacy = self.legacy_load(user)?;
+                    if let Some(value) = &legacy {
+                        match shared.save(user, value) {
+                            Ok(()) => {
+                                let _ = self.legacy_delete(user);
+                                log::info!("secret slot migrated to data protection keychain");
+                            }
+                            Err(error) => {
+                                log::warn!("failed to migrate secret slot: {error}");
+                            }
+                        }
+                    }
+                    cache_put(key, legacy.clone());
+                    return Ok(legacy);
+                }
+                Err(error) => {
+                    if !self.migrate_legacy {
+                        return Err(error);
+                    }
+                    log::warn!("shared keychain unavailable, reading file keychain: {error}");
+                }
+            }
+        }
+        let value = self.legacy_load(user)?;
         cache_put(key, value.clone());
         Ok(value)
     }
 
     pub fn delete(&self, user: &str) -> Result<(), SecretError> {
-        if Self::memory_only() {
-            cache_remove(&cache_key(self.service, user));
+        if self.memory {
+            cache_remove(&cache_key(self.service.as_ref(), user));
             return Ok(());
         }
-        let entry = keyring::Entry::new(self.service, user)
+        let mut shared_error = None;
+        if is_shared_slot(user)
+            && let Some(shared) = &self.shared
+            && let Err(error) = shared.delete(user)
+        {
+            if !self.migrate_legacy {
+                return Err(error);
+            }
+            shared_error = Some(error);
+        }
+        let legacy = self.legacy_delete(user);
+        if let Some(error) = shared_error {
+            log::warn!("shared keychain delete failed: {error}");
+        }
+        legacy?;
+        cache_remove(&cache_key(self.service.as_ref(), user));
+        Ok(())
+    }
+
+    fn legacy_save(&self, user: &str, secret: &str) -> Result<(), SecretError> {
+        let entry = keyring::Entry::new(self.service.as_ref(), user)
             .map_err(|e| SecretError::Keyring(e.to_string()))?;
-        let result = match entry.delete_credential() {
+        entry
+            .set_password(secret)
+            .map_err(|e| SecretError::Keyring(e.to_string()))
+    }
+
+    fn legacy_load(&self, user: &str) -> Result<Option<String>, SecretError> {
+        let entry = keyring::Entry::new(self.service.as_ref(), user)
+            .map_err(|e| SecretError::Keyring(e.to_string()))?;
+        match entry.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            // 一過性の失敗は覚えない（次回に再試行させる）
+            Err(e) => Err(SecretError::Keyring(e.to_string())),
+        }
+    }
+
+    fn legacy_delete(&self, user: &str) -> Result<(), SecretError> {
+        let entry = keyring::Entry::new(self.service.as_ref(), user)
+            .map_err(|e| SecretError::Keyring(e.to_string()))?;
+        match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(SecretError::Keyring(e.to_string())),
-        };
-        if result.is_ok() {
-            cache_remove(&cache_key(self.service, user));
         }
-        result
     }
 
     /// keyring のスロットに保存された 32 byte 鍵を返す。無ければ新規生成して保存する。
@@ -333,5 +496,75 @@ mod tests {
         assert_ne!(pack_root_key_user(owner_a), USER_SESSION_KEY);
         assert_ne!(pack_root_key_user(owner_a), pack_root_key_user(owner_b));
         assert!(pack_root_key_user(owner_a).starts_with("ligrol.pack-root-key:"));
+    }
+
+    /// 共有キーチェーンを使うのは、MCP が読む 2 種類のスロットだけ。
+    #[test]
+    fn shared_slots_are_only_the_ones_the_ai_process_reads() {
+        assert!(is_shared_slot(USER_DB_KEY));
+        assert!(is_shared_slot(&pack_root_key_user("owner-1")));
+        assert!(!is_shared_slot(USER_SESSION_KEY));
+        assert!(!is_shared_slot(USER_GOOGLE));
+        assert!(!is_shared_slot(USER_GOOGLE_PROFILE));
+        assert!(!is_shared_slot(USER_BOOTH));
+        assert!(!is_shared_slot(USER_TECHBOOKFEST));
+    }
+
+    #[derive(Default)]
+    struct FakeShared {
+        values: Mutex<HashMap<String, String>>,
+        loads: Mutex<usize>,
+        saves: Mutex<usize>,
+        deletes: Mutex<usize>,
+    }
+
+    impl SharedKeychain for FakeShared {
+        fn load(&self, user: &str) -> Result<Option<String>, SecretError> {
+            *self.loads.lock().unwrap() += 1;
+            Ok(self.values.lock().unwrap().get(user).cloned())
+        }
+        fn save(&self, user: &str, secret: &str) -> Result<(), SecretError> {
+            *self.saves.lock().unwrap() += 1;
+            self.values
+                .lock()
+                .unwrap()
+                .insert(user.to_string(), secret.to_string());
+            Ok(())
+        }
+        fn delete(&self, user: &str) -> Result<(), SecretError> {
+            *self.deletes.lock().unwrap() += 1;
+            self.values.lock().unwrap().remove(user);
+            Ok(())
+        }
+    }
+
+    /// 共有スロットは data protection keychain 側に読み書きされる。
+    #[test]
+    fn shared_slots_use_the_shared_backend() {
+        let fake = std::sync::Arc::new(FakeShared::default());
+        let store = SecretStore::for_test(Some(fake.clone()), false);
+
+        store.save(USER_DB_KEY, "db-key-value").unwrap();
+        assert_eq!(
+            fake.values.lock().unwrap().get(USER_DB_KEY).map(String::as_str),
+            Some("db-key-value")
+        );
+        assert_eq!(
+            store.load(USER_DB_KEY).unwrap().as_deref(),
+            Some("db-key-value")
+        );
+        store.delete(USER_DB_KEY).unwrap();
+        assert!(fake.values.lock().unwrap().get(USER_DB_KEY).is_none());
+    }
+
+    /// AI 用（MCP）は、共有キーチェーンに無いときに旧 file-based keyring を
+    /// 触らない（プロンプトを出さず、fail-closed）。
+    #[test]
+    fn ai_mode_does_not_fall_back_to_the_file_keychain() {
+        let fake = std::sync::Arc::new(FakeShared::default());
+        let store = SecretStore::for_test(Some(fake.clone()), false);
+
+        assert_eq!(store.load(USER_DB_KEY).unwrap(), None);
+        assert_eq!(*fake.loads.lock().unwrap(), 1);
     }
 }

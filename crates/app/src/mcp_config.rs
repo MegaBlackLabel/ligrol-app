@@ -21,6 +21,31 @@ fn mcp_binary_name(exe: &Path) -> &'static str {
     }
 }
 
+/// macOS の `.app` 内に置く MCP の app-like bundle のパス。
+///
+/// 非バンドルの実行ファイルは provisioning profile を埋め込めないため、
+/// `Contents/Library/Helpers/ligrol-mcp.app` に包む（data protection keychain の
+/// 共有グループを使うのに profile が要る）。
+fn macos_helper_path(exe: &Path) -> Option<PathBuf> {
+    let macos_dir = exe.parent()?;
+    if macos_dir.file_name()? != "MacOS" {
+        return None;
+    }
+    let contents = macos_dir.parent()?;
+    if contents.file_name()? != "Contents" {
+        return None;
+    }
+    Some(
+        contents
+            .join("Library")
+            .join("Helpers")
+            .join("ligrol-mcp.app")
+            .join("Contents")
+            .join("MacOS")
+            .join("ligrol-mcp"),
+    )
+}
+
 /// MCP サーバーの起動パスを返す。
 ///
 /// `package_family` は MSIX の Package Family Name（パッケージ ID が無ければ `None`）。
@@ -37,6 +62,13 @@ pub fn server_command(
             .join("WindowsApps")
             .join(family)
             .join("ligrol-mcp.exe");
+    }
+    // 署名済み .app には helper bundle がある。開発ビルド（make-app-bundle.sh）では
+    // 無いので、その場合は従来どおり兄弟の実行ファイルを使う。
+    if let Some(helper) = macos_helper_path(exe)
+        && helper.exists()
+    {
+        return helper;
     }
     exe.parent()
         .unwrap_or_else(|| Path::new("."))
@@ -142,6 +174,45 @@ mod tests {
                 .join("MacOS")
                 .join("ligrol-mcp")
         );
+    }
+
+    #[test]
+    fn macos_helper_path_is_derived_from_the_app_bundle() {
+        let exe = Path::new("Ligrol.app").join("Contents").join("MacOS").join("ligrol");
+        assert_eq!(
+            macos_helper_path(&exe),
+            Some(
+                Path::new("Ligrol.app")
+                    .join("Contents")
+                    .join("Library")
+                    .join("Helpers")
+                    .join("ligrol-mcp.app")
+                    .join("Contents")
+                    .join("MacOS")
+                    .join("ligrol-mcp")
+            )
+        );
+        assert_eq!(macos_helper_path(Path::new("target").join("ligrol").as_path()), None);
+    }
+
+    #[test]
+    fn macos_signed_bundle_uses_the_helper_bundle_when_present() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp")
+            .join(format!("mcp-helper-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let exe = dir
+            .join("Ligrol.app")
+            .join("Contents")
+            .join("MacOS")
+            .join("ligrol");
+        let helper = macos_helper_path(&exe).expect("helper path");
+        std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        std::fs::write(&helper, b"stub").unwrap();
+
+        assert_eq!(server_command(&exe, None, None), helper);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

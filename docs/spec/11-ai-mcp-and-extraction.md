@@ -87,8 +87,10 @@ Claude Desktop / Cursor の設定例:
 }
 ```
 
-macOS は `/Applications/Ligrol.app/Contents/MacOS/ligrol-mcp`。配布 zip / MSI /
-MSIX / dmg に同梱される（開発時は `cargo build -p ligrol-mcp`）。
+macOS は `/Applications/Ligrol.app/Contents/Library/Helpers/ligrol-mcp.app/Contents/MacOS/ligrol-mcp`。
+MCP は app-like bundle（`ligrol-mcp.app`）として同梱する。非バンドルの実行ファイルでは
+provisioning profile を埋め込めず、data protection keychain の共有グループを使えないため。
+配布 zip / MSI / MSIX / dmg に同梱される（開発時は `cargo build -p ligrol-mcp`）。
 
 Windows の MSIX（Store / サイドロード）は `WindowsApps` 直下の exe を外部プロセスから
 起動できない。`AppxManifest.xml.in` で App Execution Alias を宣言し、
@@ -160,6 +162,12 @@ Windows の MSIX（Store / サイドロード）は `WindowsApps` 直下の exe 
 - 鍵が無いのに sub がある: **fail-closed**（`owner_unknown`）
 - `is_hidden` の本は検索・詳細・本文・表紙から除外
 - スコープ OFF のツールは `tools/list` に出さない
+- macOS の DB 鍵と pack ルート鍵は **data protection keychain** の共有グループ
+  （`98246DV5S4.com.megablacklabel.ligrol.shared`）に置く。`ligrol-mcp` は
+  app-like bundle として同じ entitlements / provisioning profile を持ち、
+  プロンプト無しで読む（file-based keychain の ACL は実行ファイル単位で別扱いになるため）
+- 初回起動時に旧 file-based keychain から共有グループへ移行する。MCP は旧 keychain を
+  読まない（読むと許可プロンプトが出るため fail-closed）
 
 ### 3.2 環境変数
 

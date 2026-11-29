@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  ligrol-mcp.app（Ligrol.app/Contents/Library/Helpers 配下）の entitlements。
+
+  アプリ本体と同じ keychain-access-groups を宣言する。data protection keychain の
+  項目はグループ単位でアクセス制御されるため、これで DB 鍵と pack ルート鍵を
+  プロンプト無しで読める（file-based keychain の ACL は実行ファイル単位で別扱い）。
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.application-identifier</key>
+  <string>98246DV5S4.com.megablacklabel.ligrol.mcp</string>
+  <key>com.apple.developer.team-identifier</key>
+  <string>98246DV5S4</string>
+  <key>keychain-access-groups</key>
+  <array>
+    <string>98246DV5S4.com.megablacklabel.ligrol.shared</string>
+  </array>
+</dict>
+</plist>

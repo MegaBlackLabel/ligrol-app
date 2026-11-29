@@ -34,7 +34,7 @@ Bearer + Origin 検証へ移す（将来）。
 | MSIX（PATH 版） | `%LOCALAPPDATA%\Microsoft\WindowsApps\ligrol-mcp.exe`（Settings の「アプリ実行エイリアス」で無効化できる） |
 | MSI | `%LOCALAPPDATA%\Ligrol\ligrol-mcp.exe` |
 | ZIP（ポータブル） | 展開先の `ligrol-mcp.exe` |
-| macOS | `/Applications/Ligrol.app/Contents/MacOS/ligrol-mcp` |
+| macOS | `/Applications/Ligrol.app/Contents/Library/Helpers/ligrol-mcp.app/Contents/MacOS/ligrol-mcp` |
 
 **MSIX 版で `C:\Program Files\WindowsApps\...` を直接指してはいけない。**
 パッケージ配下の exe は外部プロセスから起動できず `EPERM` / アクセス拒否になる。
@@ -45,6 +45,17 @@ Bearer + Origin 検証へ移す（将来）。
 > 管理者権限で起動した IDE / ターミナルからは、MSIX 版の MCP サーバーを
 > 起動できないことがある（Windows のパッケージ起動の制約）。その場合は
 > MSI 版 / ZIP 版を使う。
+
+**macOS の Keychain**: アプリ本体と `ligrol-mcp` は **data protection keychain** の
+共有グループ `98246DV5S4.com.megablacklabel.ligrol.shared` で DB 鍵と pack ルート鍵を
+共有する。Developer ID の provisioning profile が `98246DV5S4.*` をワイルドカードで
+許可するため、portal 側の capability 設定は不要（署名時の entitlements と profile の
+埋め込みだけ）。初回起動時に旧 file-based keychain から自動で移行し、以後 MCP は
+**プロンプト無し**で読める。
+
+署名の無い開発ビルドはこの entitlement を持たないため、MCP を動かすときだけ
+`LIGROL_AI_ALLOW_FILE_KEYCHAIN=1` を付けて旧 file-based keychain を読む
+（macOS の許可ダイアログが出る。開発専用）。
 
 開発時:
 
@@ -466,6 +477,8 @@ DB は `<data_dir>/ligrol.db`。**マイグレーションは実行しない**�
 - ダウンロードの完了・失敗・キャンセルは `ai_jobs` に反映される（本の出現でも成功を検出）
 - MSIX 版は App Execution Alias 経由で起動する。管理者権限で起動したクライアントからの
   起動はサポートしない（MSI / ZIP 版を使う）
+- macOS は data protection keychain の共有グループで DB 鍵を読む。署名済みの配布物が前提で、
+  開発ビルドは `LIGROL_AI_ALLOW_FILE_KEYCHAIN=1` が必要（許可プロンプトが出る）
 
 ## 11. トラブルシューティング
 
@@ -476,6 +489,7 @@ DB は `<data_dir>/ligrol.db`。**マイグレーションは実行しない**�
 | 管理者権限の IDE から起動できない | MSIX の制約。MSI 版 / ZIP 版を使う |
 | ツールが少ない | スコープ OFF。`LIGROL_AI_TEXT` / `LIGROL_AI_ACTIONS` を確認 |
 | `owner_unknown` | Ligrol にログインし、プロフィールが保存されているか確認 |
+| macOS で MCP が `signed_out` / 本が出ない | 0.3.13 以降の署名済みアプリか確認。初回はアプリを一度起動して鍵を data protection keychain へ移行する。開発ビルドは `LIGROL_AI_ALLOW_FILE_KEYCHAIN=1` が必要 |
 | `text_unavailable` | 画像だけの本 / スキャン PDF / DRM / スコープ OFF |
 | `ocr_model_missing` | `<data_dir>/models/ocr/ppocrv6-small/{det,rec}` にモデルを置く |
 | 承認してもダウンロードが始まらない | Ligrol が起動中か、ログイン済みか、対象が DL 可能かを確認 |
