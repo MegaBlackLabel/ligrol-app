@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.3.13] - 2026-11-29
+
 ### Added
 
 - macOS: アプリ本体と `ligrol-mcp` が **data protection keychain** の共有グループ
