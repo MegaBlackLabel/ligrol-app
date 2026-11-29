@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `homebrew-tap` の cask 更新 PR を、tap の CI が緑になったときだけ自動マージするようにした
+  （失敗・CI 未登録ならマージせずジョブを失敗させる）。
+
 ## [0.3.13] - 2026-11-29
 
 ### Added

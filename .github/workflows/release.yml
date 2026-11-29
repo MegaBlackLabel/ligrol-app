@@ -848,12 +848,53 @@ jobs:
           # 前回の失敗などで同名ブランチが残っていても、内容は毎回リリースから作り直す
           git push --force origin "chore/ligrol-${VERSION}"
 
-          existing="$(gh pr list --repo "$TAP_REPO" --head "chore/ligrol-${VERSION}" --state open --json number --jq '.[].number')"
+          existing="$(gh pr list --repo "$TAP_REPO" --head "chore/ligrol-${VERSION}" --state open --json number --jq '.[0].number')"
           if [ -n "$existing" ]; then
-            echo "既存の PR #${existing} を更新した"
-            exit 0
+            pr="$existing"
+            echo "既存の PR #${pr} を更新した"
+          else
+            gh pr create --repo "$TAP_REPO" \
+              --base master --head "chore/ligrol-${VERSION}" \
+              --title "chore: bump ligrol to ${VERSION}" \
+              --body "Ligrol v${VERSION} のリリースに合わせて cask を更新する。sha256 はリリースの SHA256SUMS から取得。" \
+              >/dev/null
+            pr="$(gh pr list --repo "$TAP_REPO" --head "chore/ligrol-${VERSION}" --state open --json number --jq '.[0].number')"
+            echo "PR #${pr} を作成した"
           fi
-          gh pr create --repo "$TAP_REPO" \
-            --base master --head "chore/ligrol-${VERSION}" \
-            --title "chore: bump ligrol to ${VERSION}" \
-            --body "Ligrol v${VERSION} のリリースに合わせて cask を更新する。sha256 はリリースの SHA256SUMS から取得。"
+          test -n "${pr:-}"
+
+          # tap の CI が緑になったときだけマージする。失敗・未登録のまま
+          # マージしないこと（cask の書式ミスを配布してしまう）。
+          count=0
+          for _ in $(seq 1 12); do
+            count="$(gh pr view "$pr" --repo "$TAP_REPO" --json statusCheckRollup --jq '.statusCheckRollup | length')"
+            [ "${count:-0}" -gt 0 ] && break
+            sleep 10
+          done
+          if [ "${count:-0}" -eq 0 ]; then
+            echo "::error::homebrew-tap の CI が登録されませんでした（PR #${pr}）"
+            exit 1
+          fi
+
+          pending=1
+          for _ in $(seq 1 60); do
+            pending="$(gh pr view "$pr" --repo "$TAP_REPO" --json statusCheckRollup \
+              --jq '[.statusCheckRollup[] | select(.status != "COMPLETED")] | length')"
+            [ "$pending" -eq 0 ] && break
+            sleep 10
+          done
+          if [ "$pending" -ne 0 ]; then
+            echo "::error::homebrew-tap の CI が終わりませんでした（PR #${pr}）"
+            exit 1
+          fi
+
+          failed="$(gh pr view "$pr" --repo "$TAP_REPO" --json statusCheckRollup \
+            --jq '[.statusCheckRollup[] | select(.conclusion != "SUCCESS")] | length')"
+          if [ "$failed" -ne 0 ]; then
+            gh pr checks "$pr" --repo "$TAP_REPO" || true
+            echo "::error::homebrew-tap の CI が失敗したため自動マージを中止しました（PR #${pr}）"
+            exit 1
+          fi
+
+          gh pr merge "$pr" --repo "$TAP_REPO" --merge --delete-branch
+          echo "PR #${pr} をマージした"
