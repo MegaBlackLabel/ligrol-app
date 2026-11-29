@@ -9,7 +9,7 @@ CI（macos-latest）では拾いにくい実機依存を確認した記録。検
 |---|---|
 | ビルド前提 | ✅ テスト・clippy・release build とも通過。PDF テストも skip なし |
 | MCP stdio / scopes | ✅ default 9 / checklist env 18 / read-only 12 / write 含む全 22。全ツールには `WRITE_NOTES` / `WRITE_TAGS` が必要 |
-| Keychain | ⚠️ 署名済みリリースは無言でプロフィール復元。ad-hoc ビルドは項目ごとにプロンプト→拒否で `signed_out` |
+| Keychain | ✅ **v0.3.13 で解消**（署名済み MCP が data protection keychain の共有グループをプロンプト無しで読む。詳細は末尾の追記） |
 | 承認キュー | ✅ 1秒表示 / 拒否 / 60秒 expire / 改ざん検知 / 冪等性を実機確認 |
 | EPUB / OCR | ✅ EPUB と OCR モデル無し経路はテストで確認。モデル有りは未実施 |
 | 配布物 | ⚠️ v0.3.9 は AI MCP 前で `ligrol-mcp` / `AI_GUIDE.md` なし。ローカル `.app` は同梱確認 |
@@ -171,6 +171,8 @@ CI（macos-latest）では拾いにくい実機依存を確認した記録。検
 
 ### P2. Keychain（未達）
 
+> **v0.3.13 で解消済み**。当時の記録として残す（末尾の「追記」を参照）。
+
 - ✅ 隔離DBの migration、`ligrol_status` の `version: "0.3.10"`、アプリ本体の
   `google profile: 起動時復元 = あり`
 - ❌ **署名済み `ligrol-mcp` でも Keychain パスワードプロンプトが出た**。
@@ -199,3 +201,21 @@ CI（macos-latest）では拾いにくい実機依存を確認した記録。検
   共有アクセスグループ等でアプリと MCP が同じ鍵をプロンプト無しで読めるようにする。
   `ligrol-mcp` の署名 Team ID はアプリと同じだが、Keychain の ACL は実行ファイル単位で
   判定されるため、現状は MCP だけが毎回プロンプトになる。
+
+## 追記: v0.3.13 での再確認（2026-11-29）
+
+案 1（Keychain Access Group）を実装して解消した。
+
+- アプリ本体と `ligrol-mcp` が **data protection keychain** の共有グループ
+  `98246DV5S4.com.megablacklabel.ligrol.shared` で DB 鍵と pack ルート鍵を共有する
+- `ligrol-mcp` は app-like bundle
+  （`Ligrol.app/Contents/Library/Helpers/ligrol-mcp.app`）として同梱し、
+  provisioning profile と `keychain-access-groups` entitlement を持つ
+- 初回起動時に旧 file-based keychain から共有グループへ移行（アプリ側で 1 回だけ）
+- 実機（v0.3.13）で **Keychain のパスワードプロンプトが再発しない**ことを確認。
+  `ligrol_status` は `authenticated`、本棚も読める
+- 実装: `crates/core/src/secrets.rs` / `crates/core/src/secrets/shared.rs`、
+  `packaging/macos/Ligrol.entitlements` / `ligrol-mcp.entitlements`、
+  `release.yml` の profile 埋め込み
+
+**P2 は解消**。旧 file-based keychain の「常に許可」はもう不要（0.3.13 は参照しない）。
