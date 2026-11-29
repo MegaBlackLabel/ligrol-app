@@ -149,7 +149,8 @@ macOS では「インストール済み `.app` が署名済みのとき、更新
   `SHA256SUMS` から取るので、配布物と必ず一致する
 - cask の version が既に同じなら何もしない（手動更新済みでも安全）
 - 0.3.11 は手動で反映済み。自動化は次のタグから動く
-- 反映は PR 経由。tap の CI（`brew audit --cask --online` / `brew style`）を通して手動マージする
+- PR 作成後、tap の CI（`brew audit --cask --online` / `brew style`）が**緑になったときだけ
+  自動でマージ**する（失敗・未登録ならマージせずジョブを失敗させる）
 
 ### 5.6 MCP の署名と Keychain 共有
 
