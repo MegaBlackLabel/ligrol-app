@@ -662,8 +662,9 @@ CREATE TABLE IF NOT EXISTS drive_sync_state (
 | `book_first_events` | 本の初出イベント | `(site_id, database_id)` | 複合 FK `(site_id, database_id) → bookshelf_items(site_id, database_id)` | `schema.sql:256-264` |
 | `product_sample_pages` | 試し読み画像。**`owner_id` を持ち、複合 FK `(checklist_item_id, owner_id) → checked_items(id, owner_id)`** | `id` | `(checklist_item_id, owner_id) → checked_items(id, owner_id)` | `schema.sql:266-281` / `crates/core/src/db/mod.rs` |
 | `thumbnail_share` | 表紙バンドル（Drive `ligrol-thumbs.json`）に載せる画像の派生キャッシュ。**DB バックアップの対象外**（復元先で作り直せる） | `(kind, item_key)` | — | `schema.sql:291-306` / `crates/core/src/db/mod.rs`（`migrate`） |
-| `ai_jobs` | AI（MCP）からの操作要求と承認状態。**DB バックアップの対象外** | `id` | — | `crates/core/src/db/mod.rs`（`migrate`）/ `docs/spec/11-ai-mcp-and-extraction.md` |
-| `ai_audit_log` | AI 操作の監査（本文・URL・トークンなし）。**DB バックアップの対象外** | `id` | — | `crates/core/src/db/mod.rs`（`migrate`） |
+| `ai_jobs` | AI（MCP）からの操作要求と承認状態。`approval` = `manual` / `auto`。**DB バックアップの対象外** | `id` | — | `crates/core/src/db/mod.rs`（`migrate`）/ `docs/spec/11-ai-mcp-and-extraction.md` |
+| `ai_audit_log` | AI 操作の監査（本文・URL・トークンなし）。`approval` = `manual` / `auto`。**DB バックアップの対象外** | `id` | — | `crates/core/src/db/mod.rs`（`migrate`） |
+| `ai_approval_policies` | MCP クライアントごとの自動承認ポリシー（device-local、`source` は `env`）。**DB バックアップの対象外** | `(owner_id, client_id, action)` | — | `crates/core/src/db/ai_policies.rs` |
 | `drive_sync_state` | Drive 同期の記帳 | `pack_id` | — | `crates/core/src/db/desktop.sql:3-9` / `0001_init.sql:230-238` |
 | `view_history` | 閲覧セッション（開始/終了時刻） | `id` | `book_id → books(id) ON DELETE CASCADE` | `crates/core/src/db/mod.rs:274` |
 | `page_notes` | 付箋（1 ページ 1 件） | `id` + `UNIQUE(book_id, content_id, page)` | `book_id → books(id) ON DELETE CASCADE` | `crates/core/src/db/mod.rs:291` |
@@ -707,9 +708,9 @@ ON DELETE の注記（事実）: `books` の子のうち `imported_documents` / 
 | 進捗のコンテンツ単位化 | §1.4 参照。何度実行しても安全（`content_id` 列の有無で判定） | `crates/core/src/db/mod.rs:105-181` |
 | 同期ラッパー | `run_progress_content_migration(pool) -> Result<u64>`（移行件数） | `crates/core/src/db/mod.rs:183-189` |
 | 旧ラベルの書き換え | `content_formats.label` が旧値（`pdf`/`epub` で `PDF`/`EPUB` 以外、`image` で `画像`）の行だけ更新。画像は本のファイル名の拡張子 → `JPEG`/`PNG`/… へ、無ければ `JPEG` | `crates/core/src/db/contents.rs:214-282` |
-| 初回クリア | `app_settings['owner_sub_model.initialized']` が無い初回起動時のみ、FK 安全順（子→親）で 19 テーブル（`ai_jobs` / `ai_audit_log` / `thumbnail_share` を含む）を `DELETE` し、`packs` / `thumbnails` ディレクトリを作り直し、`drive.last_sync_at` / `drive.sync.enabled` / `drive.sync.folder_id` / `drive.backup.md5` / `drive.thumbs.hash` / `drive.thumbs.failed` を削除してからフラグを立てる。2 回目以降は `false` を返して何もしない | `crates/core/src/db/mod.rs`（`clear_owner_model_if_first_run`） |
+| 初回クリア | `app_settings['owner_sub_model.initialized']` が無い初回起動時のみ、FK 安全順（子→親）で 20 テーブル（`ai_jobs` / `ai_audit_log` / `ai_approval_policies` / `thumbnail_share` を含む）を `DELETE` し、`packs` / `thumbnails` ディレクトリを作り直し、`drive.last_sync_at` / `drive.sync.enabled` / `drive.sync.folder_id` / `drive.backup.md5` / `drive.thumbs.hash` / `drive.thumbs.failed` を削除してからフラグを立てる。2 回目以降は `false` を返して何もしない | `crates/core/src/db/mod.rs`（`clear_owner_model_if_first_run`） |
 | 機密列の暗号化 | `document_text.text_content` / `token_analysis` の 4 列 / `page_notes.memo` の**平文を一度だけ暗号化**する（`app_settings['column_crypto.v1_migrated']` で 2 回目以降は何もしない）。平文の行が無ければ**鍵（keyring）に触れずに**フラグだけ立てる。鍵が取れない・書き込みに失敗したときはフラグを立てず、**次回起動で再試行**する（§1.11） | `crates/core/src/db/mod.rs`（`migrate_column_crypto_once`）、`crates/core/src/db/column_crypto.rs` |
-| クリア対象テーブル（順序そのまま） | `product_sample_pages` → `token_analysis` → `document_text` → `document_images` → `content_formats` → `book_contents` → `imported_documents` → `book_tags` → `reading_progress` → `view_history` → `page_views` → `book_first_events` → `checked_items` → `bookshelf_items` → `books` → `drive_sync_state` → `ai_jobs` → `ai_audit_log` → `thumbnail_share`（`sites` / `tbf_events` は残す） | `crates/core/src/db/mod.rs`（`clear_owner_model_if_first_run`） |
+| クリア対象テーブル（順序そのまま） | `product_sample_pages` → `token_analysis` → `document_text` → `document_images` → `content_formats` → `book_contents` → `imported_documents` → `book_tags` → `reading_progress` → `view_history` → `page_views` → `book_first_events` → `checked_items` → `bookshelf_items` → `books` → `drive_sync_state` → `ai_jobs` → `ai_audit_log` → `ai_approval_policies` → `thumbnail_share`（`sites` / `tbf_events` は残す） | `crates/core/src/db/mod.rs`（`clear_owner_model_if_first_run`） |
 | 表紙バンドルの派生キャッシュ | `thumbnail_share` は**DB バックアップに含めない**（復元先で作り直せる派生データ）。Drive の `ligrol-thumbs.json` は PRK があるときだけ上げ、1 枚も作れなければ既存のファイルを残す（上位の詳細は `docs/spec/10-pack-keys.md` §11.8） | `crates/core/src/db/thumbs.rs`, `crates/core/src/thumbs.rs`, `crates/core/src/drive/sync.rs`（`backup_thumbnails`） |
 | バックアップ対象テーブル（順序 = FK 参照元が先） | `books`, `bookshelf_items`, `checked_items`, `product_sample_pages`（所有者は親の `checked_items` 経由で判定）, `tbf_events`, `book_contents`, `content_formats`, `reading_progress`, `page_views`, `book_tags`, `favorite_tags`, `favorite_entities`, `imported_documents`, `document_images`, `book_first_events`, `zenn_tag_metadata`, `view_history`（17 件） | `crates/core/src/db/backup.rs:17-43,192-214,515-526` |
 | バックアップから除外する列 | `thumbnail_data`, `image_data`（画像 base64 を含めない。`product_sample_pages` は `image_url` を残し、開くたびに自サイトの `/api/image/` から取り直すので復元先でも開ける）, `extracted_text`（`document_images` のページ本文。暗号化 pack の本文を平文で載せない） | `crates/core/src/db/backup.rs` |
@@ -727,6 +728,8 @@ EPUB は `page_number` を spine の ordinal として使い、章タイトル�
 
 AI 連携用に `ai_jobs`（承認キュー）と `ai_audit_log` を追加する。どちらも device-local で
 Drive バックアップ対象外。詳細は `docs/spec/11-ai-mcp-and-extraction.md`。
+`ai_jobs` / `ai_audit_log` には `approval`（`manual` / `auto`）を runtime DDL で追加し、
+`ai_approval_policies`（クライアント別の自動承認）を同じく device-local で持つ。
 
 ### 1.11 機密列の暗号化（保存形式）
 

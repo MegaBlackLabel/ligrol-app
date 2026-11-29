@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `ligrol-mcp` に `LIGROL_AI_AUTO_APPROVE` を追加。`all` または action のカンマ区切りで、
+  MCP クライアントごとの自動承認ポリシーを DB（`ai_approval_policies`）へ同期する。
+  アプリは該当 action を 1 時間の上限（`download` 200 / `open_book` 300 / `ocr` 5 /
+  `epub_extract` 20）内でダイアログ無しに実行する。監査と `ai_jobs` には
+  `approval` = `manual` / `auto` を残す。
+
 ### Changed
 
 - `homebrew-tap` の cask 更新 PR を、tap の CI が緑になったときだけ自動マージするようにした

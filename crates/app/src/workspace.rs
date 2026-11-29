@@ -554,7 +554,43 @@ impl Workspace {
                         .unwrap_or_default()
                 });
                 let pending = ligrol_core::db::ai_jobs::pending(&db).unwrap_or_default();
-                if let Some(job) = pending.into_iter().find(|job| job.owner_id == owner_id) {
+                let mut next_prompt = None;
+                for job in pending {
+                    if job.owner_id != owner_id {
+                        continue;
+                    }
+                    // env で許可された action は、上限内ならダイアログを出さずに実行する。
+                    let enabled = ligrol_core::db::ai_policies::is_enabled(
+                        &db,
+                        &owner_id,
+                        &job.client_id,
+                        &job.action,
+                    )
+                    .unwrap_or(false);
+                    let auto = enabled
+                        && ligrol_core::db::ai_policies::count_auto_last_hour(
+                            &db,
+                            &owner_id,
+                            &job.client_id,
+                            &job.action,
+                        )
+                        .map(|count| {
+                            ligrol_core::db::ai_policies::should_auto_approve(
+                                &job.action,
+                                true,
+                                count,
+                            )
+                        })
+                        .unwrap_or(false);
+                    if auto {
+                        let _ = ligrol_core::db::ai_jobs::mark_approval(&db, &job.id, "auto");
+                        let _ = handle.update(cx, |this, cx| this.run_ai_job(job, "auto", cx));
+                        continue;
+                    }
+                    next_prompt = Some(job);
+                    break;
+                }
+                if let Some(job) = next_prompt {
                     let _ = handle.update(cx, |this, cx| {
                         let already = this
                             .ai_job_prompt
@@ -623,11 +659,21 @@ impl Workspace {
     }
 
     fn approve_ai_job(&mut self, cx: &mut Context<Self>) {
-        let Some(job) = self.ai_job_prompt.take() else {
-            return;
-        };
+        if let Some(job) = self.ai_job_prompt.take() {
+            self.run_ai_job(job, "manual", cx);
+        }
+    }
+
+    /// AI ジョブを実行する。`approval` は `manual` / `auto` で、`ai_jobs` と監査に残す。
+    fn run_ai_job(
+        &mut self,
+        job: ligrol_core::db::ai_jobs::AiJob,
+        approval: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         let db = AppState::global(cx).db_pool.clone();
         let client_id = job.client_id.clone();
+        let _ = ligrol_core::db::ai_jobs::mark_approval(&db, &job.id, approval);
         if !ligrol_core::db::ai_jobs::params_match(&job) {
             let _ = ligrol_core::db::ai_jobs::finish(
                 &db,
@@ -636,7 +682,7 @@ impl Workspace {
                 None,
                 Some("invalid_request"),
             );
-            let _ = ligrol_core::db::ai_jobs::audit(
+            let _ = ligrol_core::db::ai_jobs::audit_with_approval(
                 &db,
                 &job.owner_id,
                 &client_id,
@@ -644,6 +690,7 @@ impl Workspace {
                 &job.target,
                 "failed",
                 Some("invalid_request"),
+                approval,
             );
             cx.notify();
             return;
@@ -660,7 +707,7 @@ impl Workspace {
                     Some(&result),
                     None,
                 );
-                let _ = ligrol_core::db::ai_jobs::audit(
+                let _ = ligrol_core::db::ai_jobs::audit_with_approval(
                     &db,
                     &job.owner_id,
                     &client_id,
@@ -668,6 +715,7 @@ impl Workspace {
                     &job.target,
                     "succeeded",
                     None,
+                    approval,
                 );
             }
             "download" => {
@@ -704,7 +752,7 @@ impl Workspace {
                         0.0,
                         None,
                     );
-                    let _ = ligrol_core::db::ai_jobs::audit(
+                    let _ = ligrol_core::db::ai_jobs::audit_with_approval(
                         &db,
                         &job.owner_id,
                         &client_id,
@@ -712,6 +760,7 @@ impl Workspace {
                         &job.target,
                         "running",
                         None,
+                        approval,
                     );
                 } else {
                     let _ = ligrol_core::db::ai_jobs::finish(
@@ -721,7 +770,7 @@ impl Workspace {
                         None,
                         Some("not_started"),
                     );
-                    let _ = ligrol_core::db::ai_jobs::audit(
+                    let _ = ligrol_core::db::ai_jobs::audit_with_approval(
                         &db,
                         &job.owner_id,
                         &client_id,
@@ -729,6 +778,7 @@ impl Workspace {
                         &job.target,
                         "failed",
                         Some("not_started"),
+                        approval,
                     );
                 }
             }
@@ -792,7 +842,7 @@ impl Workspace {
                         result_json.as_deref(),
                         error_code,
                     );
-                    let _ = ligrol_core::db::ai_jobs::audit(
+                    let _ = ligrol_core::db::ai_jobs::audit_with_approval(
                         &db,
                         &owner_id,
                         &client_id,
@@ -800,6 +850,7 @@ impl Workspace {
                         &target,
                         status,
                         error_code,
+                        approval,
                     );
                     let message = match status {
                         "succeeded" => "AI の EPUB 本文抽出が完了しました",
@@ -881,7 +932,7 @@ impl Workspace {
                         result_json.as_deref(),
                         error_code,
                     );
-                    let _ = ligrol_core::db::ai_jobs::audit(
+                    let _ = ligrol_core::db::ai_jobs::audit_with_approval(
                         &db,
                         &owner_id,
                         &client_id,
@@ -889,6 +940,7 @@ impl Workspace {
                         &target,
                         status,
                         error_code,
+                        approval,
                     );
                     let message = match status {
                         "succeeded" => "AI の OCR が完了しました",
@@ -912,7 +964,7 @@ impl Workspace {
                     None,
                     Some("unsupported"),
                 );
-                let _ = ligrol_core::db::ai_jobs::audit(
+                let _ = ligrol_core::db::ai_jobs::audit_with_approval(
                     &db,
                     &job.owner_id,
                     &client_id,
@@ -920,6 +972,7 @@ impl Workspace {
                     &job.target,
                     "failed",
                     Some("unsupported"),
+                    approval,
                 );
             }
         }

@@ -200,6 +200,20 @@ pub fn finish(
     })
 }
 
+/// 承認の由来を記録する（`manual` / `auto`）。
+pub fn mark_approval(pool: &SqlitePool, id: &str, approval: &str) -> Result<(), sqlx::Error> {
+    crate::db::block_on(async {
+        sqlx::query(
+            "UPDATE ai_jobs SET approval = ?2, updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
+        )
+        .bind(id)
+        .bind(approval)
+        .execute(pool)
+        .await?;
+        Ok(())
+    })
+}
+
 pub fn expire_stale(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
     crate::db::block_on(async {
         let result = sqlx::query(
@@ -214,7 +228,7 @@ pub fn expire_stale(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
     })
 }
 
-/// 監査ログ。本文・URL・トークンは入れない。
+/// 監査ログ。本文・URL・トークンは入れない。承認は手動として記録する。
 pub fn audit(
     pool: &SqlitePool,
     owner_id: &str,
@@ -224,10 +238,28 @@ pub fn audit(
     status: &str,
     error_code: Option<&str>,
 ) -> Result<(), sqlx::Error> {
+    audit_with_approval(
+        pool, owner_id, client_id, action, target, status, error_code, "manual",
+    )
+}
+
+/// 監査ログ（承認の由来を明示する版）。
+#[allow(clippy::too_many_arguments)]
+pub fn audit_with_approval(
+    pool: &SqlitePool,
+    owner_id: &str,
+    client_id: &str,
+    action: &str,
+    target: &str,
+    status: &str,
+    error_code: Option<&str>,
+    approval: &str,
+) -> Result<(), sqlx::Error> {
     crate::db::block_on(async {
         sqlx::query(
-            "INSERT INTO ai_audit_log (id, owner_id, client_id, action, target, status, error_code) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO ai_audit_log \
+             (id, owner_id, client_id, action, target, status, error_code, approval) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )
         .bind(uuid::Uuid::new_v4().to_string())
         .bind(owner_id)
@@ -236,6 +268,7 @@ pub fn audit(
         .bind(target)
         .bind(status)
         .bind(error_code)
+        .bind(approval)
         .execute(pool)
         .await?;
         Ok(())
@@ -249,7 +282,7 @@ pub fn recent_audit(
 ) -> Result<Vec<serde_json::Value>, sqlx::Error> {
     crate::db::block_on(async {
         let rows = sqlx::query(
-            "SELECT client_id, action, target, status, error_code, created_at \
+            "SELECT client_id, action, target, status, error_code, approval, created_at \
              FROM ai_audit_log WHERE owner_id = ?1 ORDER BY created_at DESC LIMIT ?2",
         )
         .bind(owner_id)
@@ -265,6 +298,7 @@ pub fn recent_audit(
                     "target": row.get::<String, _>("target"),
                     "status": row.get::<String, _>("status"),
                     "error_code": row.try_get::<Option<String>, _>("error_code").ok().flatten(),
+                    "approval": row.try_get::<Option<String>, _>("approval").ok().flatten(),
                     "created_at": row.get::<String, _>("created_at"),
                 })
             })
@@ -365,5 +399,46 @@ mod tests {
         assert_eq!(pending(&pool).unwrap().len(), 1);
         set_status(&pool, &job.id, status::QUEUED, 0.0, None).unwrap();
         assert!(pending(&pool).unwrap().is_empty());
+    }
+
+    #[test]
+    fn approval_is_recorded_on_the_job_and_audit() {
+        let pool = crate::db::test_pool();
+        let job = enqueue(
+            &pool,
+            &NewAiJob {
+                client_id: "client",
+                action: "download",
+                target: "techbookfest:1",
+                params_json: r#"{"site_id":"techbookfest","database_id":"1"}"#,
+                idempotency_key: None,
+                owner_id: "owner",
+                expires_in_seconds: Some(60),
+            },
+        )
+        .unwrap();
+        mark_approval(&pool, &job.id, "auto").unwrap();
+        let approval: String = crate::db::block_on(async {
+            sqlx::query_scalar("SELECT approval FROM ai_jobs WHERE id = ?1")
+                .bind(&job.id)
+                .fetch_one(&pool)
+                .await
+        })
+        .unwrap();
+        assert_eq!(approval, "auto");
+
+        audit_with_approval(
+            &pool,
+            &job.owner_id,
+            &job.client_id,
+            &job.action,
+            &job.target,
+            "succeeded",
+            None,
+            "auto",
+        )
+        .unwrap();
+        let audit = recent_audit(&pool, &job.owner_id, 10).unwrap();
+        assert_eq!(audit[0]["approval"], "auto");
     }
 }
