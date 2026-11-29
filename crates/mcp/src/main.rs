@@ -34,7 +34,14 @@ fn main() {
             db_path.display()
         )
     });
-    let secrets = SecretStore::new();
+    // MCP は data protection keychain（共有グループ）だけを見る。旧 file-based を
+    // 読むと macOS の許可プロンプトが出るため、開発時のみ明示的に許可する。
+    let secrets = if std::env::var_os("LIGROL_AI_ALLOW_FILE_KEYCHAIN").is_some() {
+        eprintln!("warning: LIGROL_AI_ALLOW_FILE_KEYCHAIN=1 (development only)");
+        SecretStore::new()
+    } else {
+        SecretStore::new_ai()
+    };
     let scopes = AiScopes::from_env();
     let mut ctx = AiContext::from_secrets(&secrets, scopes);
     ctx.data_dir = Some(data_dir.clone());

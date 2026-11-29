@@ -52,6 +52,12 @@ pdfium-render = { version = "0.9", default-features = false, features = ["pdfium
 [dev-dependencies]
 parking_lot = "0.12"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# アプリ本体と ligrol-mcp で DB 鍵 / pack ルート鍵を共有する（data protection keychain）。
+# `OSX_10_15` は `Location::DataProtectionKeychain` に必要。
+security-framework = { version = "3", features = ["OSX_10_15"] }
+core-foundation = "0.10"
+
 [target.'cfg(windows)'.dependencies]
 # システムブラウザで URL を開く（`google::open_browser`）。
 # コマンドライン経由（`cmd /C start`）は URL の `&` と `%XX` を壊すため、

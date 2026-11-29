@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Ligrol.app の entitlements。
+
+  `keychain-access-groups` は Developer ID の provisioning profile が
+  `98246DV5S4.*` をワイルドカードで許可するため、portal 側で capability を
+  有効化する必要はない（profile の埋め込みだけ必要）。Team ID を変えるときは
+  ここ、ligrol-mcp.entitlements、crates/core/src/secrets.rs の KEYCHAIN_GROUP、
+  および provisioning profile を揃えて更新すること。
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.application-identifier</key>
+  <string>98246DV5S4.com.megablacklabel.ligrol</string>
+  <key>com.apple.developer.team-identifier</key>
+  <string>98246DV5S4</string>
+  <key>keychain-access-groups</key>
+  <array>
+    <string>98246DV5S4.com.megablacklabel.ligrol.shared</string>
+  </array>
+</dict>
+</plist>

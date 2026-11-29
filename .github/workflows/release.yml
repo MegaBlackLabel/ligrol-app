@@ -210,6 +210,8 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          MACOS_APP_PROVISION: ${{ secrets.MACOS_APP_PROVISION }}
+          MACOS_MCP_PROVISION: ${{ secrets.MACOS_MCP_PROVISION }}
         run: |
           set -euo pipefail
           KC="$RUNNER_TEMP/build.keychain-db"
@@ -217,13 +219,11 @@ jobs:
           rm -rf "$APP"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp "target/${{ matrix.target }}/release/ligrol" "$APP/Contents/MacOS/ligrol"
-          cp "target/${{ matrix.target }}/release/ligrol-mcp" "$APP/Contents/MacOS/ligrol-mcp"
           cp "AI_GUIDE.md" "$APP/Contents/Resources/AI_GUIDE.md"
           # 配布物を小さくする strip はここで最終バイナリにだけ当てる（署名より前）。
           # cargo 側の strip は rustc の LLVM ベースの strip を通り、proc-macro の dylib の
           # `__LINKEDIT` を壊すため無効にしてある（Cargo.toml の [profile.release] 参照）。
           strip -x "$APP/Contents/MacOS/ligrol"
-          strip -x "$APP/Contents/MacOS/ligrol-mcp"
           cp crates/app/assets/app-icon/icon.icns "$APP/Contents/Resources/icon.icns"
           cat > "$APP/Contents/Info.plist" <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
@@ -255,6 +255,42 @@ jobs:
           </dict>
           </plist>
           PLIST
+          # ── MCP（app-like bundle）──
+          # 非バンドルの実行ファイルは provisioning profile を埋め込めない。
+          # data protection keychain の共有グループを使うには profile が要るので、
+          # Contents/Library/Helpers に app-like bundle として包む。
+          MCP_APP="$APP/Contents/Library/Helpers/ligrol-mcp.app"
+          mkdir -p "$MCP_APP/Contents/MacOS"
+          cp "target/${{ matrix.target }}/release/ligrol-mcp" "$MCP_APP/Contents/MacOS/ligrol-mcp"
+          strip -x "$MCP_APP/Contents/MacOS/ligrol-mcp"
+          cat > "$MCP_APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Ligrol MCP</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.megablacklabel.ligrol.mcp</string>
+            <key>CFBundleExecutable</key>
+            <string>ligrol-mcp</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${{ steps.ver.outputs.v }}</string>
+            <key>CFBundleVersion</key>
+            <string>${{ steps.ver.outputs.v }}</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>13.0</string>
+          </dict>
+          </plist>
+          PLIST
+          test -n "${MACOS_APP_PROVISION:-}" || { echo "::error::MACOS_APP_PROVISION が未設定です"; exit 1; }
+          test -n "${MACOS_MCP_PROVISION:-}" || { echo "::error::MACOS_MCP_PROVISION が未設定です"; exit 1; }
+          printf '%s' "$MACOS_APP_PROVISION" | base64 --decode > "$RUNNER_TEMP/app.provisionprofile"
+          printf '%s' "$MACOS_MCP_PROVISION" | base64 --decode > "$RUNNER_TEMP/mcp.provisionprofile"
+          cp "$RUNNER_TEMP/app.provisionprofile" "$APP/Contents/embedded.provisionprofile"
+          cp "$RUNNER_TEMP/mcp.provisionprofile" "$MCP_APP/Contents/embedded.provisionprofile"
           # 実行時ロードする dylib をバンドルへ入れる（アプリは実行ファイルの
           # 隣と ../Frameworks を探す）。署名より前に置くこと — 署名の seal は
           # この時点で中身が確定している必要がある。
@@ -271,10 +307,14 @@ jobs:
           echo "署名 ID: $IDENTITY"
           codesign --force --options runtime --timestamp \
             --keychain "$KC" --sign "$IDENTITY" "$APP/Contents/Frameworks/libpdfium.dylib"
+          # 内側（MCP）→ 外側（Ligrol.app）の順。MCP には共有キーチェーンの
+          # entitlement を付ける（profile は先に埋め込み済み）。
           codesign --force --options runtime --timestamp \
-            --keychain "$KC" --sign "$IDENTITY" "$APP/Contents/MacOS/ligrol-mcp"
+            --keychain "$KC" --sign "$IDENTITY" \
+            --entitlements packaging/macos/ligrol-mcp.entitlements "$MCP_APP"
           codesign --force --options runtime --timestamp \
-            --keychain "$KC" --sign "$IDENTITY" "$APP"
+            --keychain "$KC" --sign "$IDENTITY" \
+            --entitlements packaging/macos/Ligrol.entitlements "$APP"
           codesign --verify --strict --verbose=2 "$APP"
           # ── 公証 ──
           # 署名から公証までの間にロックされる可能性に備えて解錠し直す（-lut は 6 時間）

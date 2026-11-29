@@ -151,6 +151,22 @@ macOS では「インストール済み `.app` が署名済みのとき、更新
 - 0.3.11 は手動で反映済み。自動化は次のタグから動く
 - 反映は PR 経由。tap の CI（`brew audit --cask --online` / `brew style`）を通して手動マージする
 
+### 5.6 MCP の署名と Keychain 共有
+
+`ligrol-mcp` は `Ligrol.app/Contents/Library/Helpers/ligrol-mcp.app` に app-like bundle として
+同梱する。data protection keychain の共有グループを使うには provisioning profile を
+バンドルへ埋め込む必要があり、非バンドルの実行ファイルでは実現できないため。
+
+- entitlements: `packaging/macos/Ligrol.entitlements` / `ligrol-mcp.entitlements`
+  - 共有グループ `98246DV5S4.com.megablacklabel.ligrol.shared`
+  - Developer ID の profile は `98246DV5S4.*` をワイルドカードで許可する（portal 側の
+    capability 設定は不要。Keychain Sharing は Developer サイトに存在しない）
+- profile: `MACOS_APP_PROVISION` / `MACOS_MCP_PROVISION`（base64）を CI secret に置く。
+  どちらも Developer ID 配布用。失効したら MCP は鍵を読めなくなる
+- 署名順序: `libpdfium.dylib` → `ligrol-mcp.app` → `Ligrol.app`
+- 「プロンプト無しで読めるか」は、署名済み `.app` と `ligrol-mcp` を実機で確認する
+  （CI では unsigned のため data protection keychain を使えない）
+
 ## 6. リリースパスの検証（Mac 実機 / VM）
 
 gpui-kit の Auto Update ガイドにある表をそのまま使う:
