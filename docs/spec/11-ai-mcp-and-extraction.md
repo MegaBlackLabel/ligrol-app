@@ -182,6 +182,7 @@ Windows の MSIX（Store / サイドロード）は `WindowsApps` 直下の exe 
 | `LIGROL_AI_ACTIONS` | `0` | 操作要求 |
 | `LIGROL_AI_READ_ONLY` | `1` | 操作を全面禁止 |
 | `LIGROL_AI_CLIENT` | `mcp` | 監査ログのクライアント名 |
+| `LIGROL_AI_AUTO_APPROVE` | （なし） | ダイアログ無しで実行する action。`all` または `download,open_book,ocr,epub_extract` のカンマ区切り。`LIGROL_AI_ACTIONS=1` かつ `LIGROL_AI_READ_ONLY=0` が前提 |
 | `LIGROL_DATA_DIR` | 自動 | データディレクトリ上書き |
 
 ### 3.3 本文
@@ -222,10 +223,26 @@ Windows の MSIX（Store / サイドロード）は `WindowsApps` 直下の exe 
 | `error_code` | `not_found` / `not_started` / `unsupported` / `denied` / `confirmation_expired` |
 | `idempotency_key` | 二重実行防止 |
 | `owner_id` | `derive_owner_id(sub)` |
+| `approval` | `manual`（ダイアログ経由）/ `auto`（ポリシーにより自動） |
 | `created_at` / `updated_at` / `expires_at` | 時刻 |
 
-`ai_audit_log`: `owner_id` / `client_id` / `action` / `target` / `status` / `error_code` / `created_at`。
-本文・URL・トークンは保存しない。
+`ai_audit_log`: `owner_id` / `client_id` / `action` / `target` / `status` / `error_code` /
+`approval` / `created_at`。本文・URL・トークンは保存しない。
+
+`ai_approval_policies`（device-local）:
+
+| 列 | 内容 |
+|---|---|
+| `owner_id` | `derive_owner_id(sub)` |
+| `client_id` | MCP クライアント名 |
+| `action` | `download` / `open_book` / `ocr` / `epub_extract` |
+| `enabled` | 1 = 自動承認 |
+| `source` | `env`（MCP 起動時に同期） |
+| `updated_at` | 時刻 |
+
+MCP は起動時に `LIGROL_AI_AUTO_APPROVE` をこのテーブルへ upsert する（指定の無い
+action は 0）。アプリは承認ダイアログを出す前にこのテーブルを参照する。旧 DB に
+テーブルが無い場合、MCP は警告を出して起動を続ける（読み取りは影響を受けない）。
 
 ### 4.2 ライフサイクル
 
@@ -234,6 +251,10 @@ Windows の MSIX（Store / サイドロード）は `WindowsApps` 直下の exe 
 3. Ligrol の Workspace が 1 秒ごとに `pending_confirmation` を拾う。
    承認直前に `params_json` のハッシュを再計算し、改変されていれば `invalid_request` で拒否する
 4. 承認ダイアログで「許可 / 拒否」
+   - `ai_approval_policies` で有効な action は、直近 1 時間の `approval = 'auto'` 件数が
+     上限未満ならダイアログを出さずに `approval = 'auto'` で実行する
+     （`download` 200 / `open_book` 300 / `ocr` 5 / `epub_extract` 20）。
+     上限に達したら通常どおりダイアログへ戻る
 5. 許可: `BookshelfView::ai_download` → 既存の `start_download` / import
    - `ocr`: `ligrol_core::ocr::ocr_book` をバックグラウンド実行
    - `epub_extract`: `import::epub::backfill_from_pack` をバックグラウンド実行
@@ -242,6 +263,11 @@ Windows の MSIX（Store / サイドロード）は `WindowsApps` 直下の exe 
 
 ### 4.3 制約
 
+- 自動承認は MCP の env を入力にした**クライアント別**ポリシー。ローカル単一ユーザーを前提とし、
+  同じ OS ユーザーで DB を書けるプロセスは信頼する。env を外して MCP を再起動すると 0 に戻る
+- 自動実行も上限（1 時間あたり `download` 200 / `open_book` 300 / `ocr` 5 / `epub_extract` 20）を
+  超えたらダイアログに戻る（事故のブレーキ）
+- 自動実行も `params_hash` の再計算を通る（`invalid_request` は同じ扱い）
 - 任意 URL は受け付けない（`bookshelf_items` の購入行だけ）
 - BOOTH の複数候補は `option_index` を検証して `choose_download` で選択
 - 未ログイン / 鍵なし / 他 owner / hidden / 2 GiB 超は既存 UI の確認に委ねる

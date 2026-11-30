@@ -6,6 +6,7 @@
 //! [`block_on`] against a process-wide tokio runtime.
 
 pub mod ai_jobs;
+pub mod ai_policies;
 pub mod backup;
 pub mod books;
 pub mod bookshelf;
@@ -921,6 +922,35 @@ pub fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         )
         .execute(&mut *conn)
         .await?;
+        // AI 操作の自動承認ポリシー（クライアント × action）。device-local。
+        // MCP が env に応じて upsert し、アプリが承認ダイアログの代わりに参照する。
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS ai_approval_policies (
+                 owner_id TEXT NOT NULL DEFAULT '',
+                 client_id TEXT NOT NULL,
+                 action TEXT NOT NULL,
+                 enabled INTEGER NOT NULL DEFAULT 0,
+                 source TEXT NOT NULL DEFAULT 'env',
+                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                 PRIMARY KEY (owner_id, client_id, action)
+             )",
+        )
+        .execute(&mut *conn)
+        .await?;
+        ensure_column(
+            &mut conn,
+            "ai_jobs",
+            "approval",
+            "approval TEXT NOT NULL DEFAULT 'manual'",
+        )
+        .await?;
+        ensure_column(
+            &mut conn,
+            "ai_audit_log",
+            "approval",
+            "approval TEXT NOT NULL DEFAULT 'manual'",
+        )
+        .await?;
         // 古い取り込みドキュメントが残っている本を掃除する（冪等）。残すと
         // `images_for_selection` が同じページを複数返し、見開きに同じページが
         // 左右へ出る（実データで 1 ページが 3 行になっていた）。
@@ -968,6 +998,7 @@ pub fn clear_owner_model_if_first_run(
         "drive_sync_state",
         "ai_jobs",
         "ai_audit_log",
+        "ai_approval_policies",
         // 表紙バンドルの派生キャッシュ（親を消すので一緒に消す）
         "thumbnail_share",
     ] {

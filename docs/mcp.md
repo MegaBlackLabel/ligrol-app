@@ -111,6 +111,7 @@ DB は `<data_dir>/ligrol.db`。**マイグレーションは実行しない**�
 | `LIGROL_AI_ACTIONS` | `0` | 操作要求 |
 | `LIGROL_AI_READ_ONLY` | `1` | 操作を全面禁止 |
 | `LIGROL_AI_CLIENT` | `mcp` | 監査ログのクライアント名 |
+| `LIGROL_AI_AUTO_APPROVE` | （なし） | ダイアログ無しで実行する action。`all` または `download,open_book,ocr,epub_extract`。`LIGROL_AI_ACTIONS=1` / `LIGROL_AI_READ_ONLY=0` が前提 |
 | `LIGROL_DATA_DIR` | 自動 | データディレクトリ上書き |
 
 スコープ OFF のツールは `tools/list` に出ない。`LIGROL_AI_READ_ONLY=1` のときは
@@ -423,6 +424,11 @@ DB は `<data_dir>/ligrol.db`。**マイグレーションは実行しない**�
 
 - enqueue 時に 60 秒の `expires_at`
 - Ligrol の `Workspace` が 1 秒ごとに `pending_confirmation` を拾う
+- `LIGROL_AI_AUTO_APPROVE` で指定した action は、クライアント別ポリシー
+  （`ai_approval_policies`）と 1 時間の上限（`download` 200 / `open_book` 300 /
+  `ocr` 5 / `epub_extract` 20）の範囲で、ダイアログ無しに実行される
+  - MCP は起動時に env を DB へ同期する。env を外して再起動すると 0 に戻る
+  - 上限超過・ポリシー未設定は従来どおりダイアログ
 - 承認ダイアログで「許可 / 拒否」
 - 許可後、`download` は既存のダウンロード / import、`open_book` は
   `ReaderView`、`ocr` は `pure-onnx-ocr` を実行
@@ -434,7 +440,7 @@ DB は `<data_dir>/ligrol.db`。**マイグレーションは実行しない**�
 `ai_jobs`:
 
 - `id` / `client_id` / `action` / `target` / `params_json` / `params_hash`
-- `status` / `progress` / `result_json` / `error_code`
+- `status` / `progress` / `result_json` / `error_code` / `approval`
 - `idempotency_key` / `owner_id` / `created_at` / `updated_at` / `expires_at`
 
 `params_json` は対象 ID と選択肢だけ。URL・本文・トークンは保存しない。

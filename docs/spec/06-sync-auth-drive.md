@@ -299,6 +299,8 @@
   ページ本文。暗号化 pack から取り出した平文で、バックアップに載ると暗号化の意味が
   失われる。アプリはこの列を読まない）`crates/core/src/db/backup.rs:60`。
   `checked_items.thumbnail_data` は Web のチェックリスト表紙用に**含める**。
+- `ai_jobs` / `ai_audit_log` / `ai_approval_policies`（承認キュー・自動承認ポリシー）は
+  device-local のため対象テーブルに含めない。
 - owner フィルタ（P3）: `book_ids` を渡すと `books` を絞り、関連テーブルも `book_id IN (...)` で連動して除外する。加えて `OwnerFilter { key, sub }` を渡すと、本に紐づかない
   `OWNER_SCOPED_TABLES`（`bookshelf_items` / `checked_items` / `book_first_events` /
   `favorite_tags` / `favorite_entities`）を `owner_sub` の復号比較で絞る `crates/core/src/db/backup.rs`。

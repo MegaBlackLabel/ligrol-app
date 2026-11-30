@@ -68,6 +68,7 @@ fn migrate_creates_all_schema_tables() {
         names,
         vec![
             "_sqlx_migrations",
+            "ai_approval_policies",
             "ai_audit_log",
             "ai_jobs",
             "app_settings",

@@ -46,6 +46,21 @@ fn main() {
     let mut ctx = AiContext::from_secrets(&secrets, scopes);
     ctx.data_dir = Some(data_dir.clone());
     let client_id = std::env::var("LIGROL_AI_CLIENT").unwrap_or_else(|_| "mcp".to_string());
+    // 自動承認は env を「このクライアントの設定」として DB に同期するだけ。
+    // アプリが承認ダイアログの代わりに参照する（旧 DB ではテーブルが無いので無視）。
+    if let Ok(pool) = &pool {
+        let auto = std::env::var("LIGROL_AI_AUTO_APPROVE").ok();
+        if let Err(error) = ligrol_core::db::ai_policies::sync_from_env(
+            pool,
+            &ctx.owner_id(),
+            &client_id,
+            auto.as_deref(),
+        ) {
+            eprintln!(
+                "warning: AI の自動承認ポリシーを保存できません（Ligrol を一度起動してスキーマを更新してください）: {error}"
+            );
+        }
+    }
     let app = App {
         pool,
         ctx,
