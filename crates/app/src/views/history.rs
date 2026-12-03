@@ -90,7 +90,7 @@ fn next_selection_index(
     Some(next as usize)
 }
 
-/// 選択中の出現（何日目の何冊目か）。`selected_index` は `flat_book_ids()` の通し番号。
+/// 選択中の出現（何日目の何冊目か）。`selected_index` は表示順に平坦化した本の通し番号。
 ///
 /// **本 id ではなく出現で選ぶ**（同じ本が複数の日に出ても選択枠は 1 つだけになる。
 /// 本 id で比べると、同じ本の全出現が同時に選択中になってしまう）。
@@ -104,6 +104,25 @@ fn selected_occurrence(
     for (day_index, day) in days.iter().enumerate() {
         if index < offset + day.items.len() {
             return Some((day_index, index - offset));
+        }
+        offset += day.items.len();
+    }
+    None
+}
+
+/// 平坦化した本の出現数（`flat_book_ids()` を作らずに数える）。
+///
+/// 選択移動 / Home / End のたびに `Vec<String>`（全件の `book.id` clone）を作らないため。
+fn flat_book_count(days: &[HistoryDay]) -> usize {
+    days.iter().map(|day| day.items.len()).sum()
+}
+
+/// 平坦化した位置の本 id（参照だけ返す）。範囲外は `None`。
+fn book_id_at(days: &[HistoryDay], index: usize) -> Option<&str> {
+    let mut offset = 0;
+    for day in days {
+        if index < offset + day.items.len() {
+            return Some(day.items[index - offset].book.id.as_str());
         }
         offset += day.items.len();
     }
@@ -472,7 +491,7 @@ impl HistoryView {
         // 行モデルは `days` から組むので、次の描画で組み直す（列数は描画時に分かる）
         self.rows_stale = true;
         // 選択位置を表示中の件数に合わせる（初回・範囲外は先頭）
-        let len = self.flat_book_ids().len();
+        let len = flat_book_count(&self.days);
         if len == 0 {
             self.selected_index = None;
         } else if self.selected_index.is_none_or(|index| index >= len) {
@@ -486,7 +505,10 @@ impl HistoryView {
         }
     }
 
-    /// 表示順（日付 → その日の並び）に平坦化した本の id（選択とキーボード操作用）。
+    /// 表示順（日付 → その日の並び）に平坦化した本の id（テストで表示順を確かめる用）。
+    ///
+    /// キー操作の経路では全件 clone を避けるため `flat_book_count` / `book_id_at` を使う。
+    #[cfg(test)]
     fn flat_book_ids(&self) -> Vec<String> {
         self.days
             .iter()
@@ -566,7 +588,7 @@ impl HistoryView {
         let Some(index) = self.selected_index else {
             return;
         };
-        let Some(book_id) = self.flat_book_ids().get(index).cloned() else {
+        let Some(book_id) = book_id_at(&self.days, index).map(str::to_string) else {
             return;
         };
         self.open_book(cx, &book_id);
@@ -574,7 +596,7 @@ impl HistoryView {
 
     /// 選択位置を移動する（カードは列数ぶんのグリッド移動、リストは ±1）。
     fn shift_selection(&mut self, dx: i64, dy: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let len = self.flat_book_ids().len();
+        let len = flat_book_count(&self.days);
         let cols = if self.view_mode == ViewMode::List {
             1
         } else {
@@ -597,7 +619,7 @@ impl HistoryView {
 
     /// Home / End: 先頭 / 末尾の本を選択し、その行が見える位置までスクロールする。
     fn jump_selection(&mut self, to_end: bool, cx: &mut Context<Self>) {
-        let len = self.flat_book_ids().len();
+        let len = flat_book_count(&self.days);
         if len == 0 {
             return;
         }
@@ -2309,6 +2331,20 @@ mod tests {
         // カードは列数ぶん上下に動く
         assert_eq!(next_selection_index(Some(1), 10, 0, 1, 4), Some(5));
         assert_eq!(next_selection_index(Some(5), 10, 0, -1, 4), Some(1));
+    }
+
+    /// 件数と id 参照は、全件の id を clone した `Vec` を作らずに求められること
+    /// （選択移動 / Home / End のたびに履歴全件を clone しないため）。
+    #[test]
+    fn flat_book_helpers_count_occurrences_and_resolve_ids() {
+        let days = vec![
+            test_history_day("2026-09-13", 2),
+            test_history_day("2026-09-12", 1),
+        ];
+        assert_eq!(flat_book_count(&days), 3);
+        assert_eq!(book_id_at(&days, 0), Some("2026-09-13-0"));
+        assert_eq!(book_id_at(&days, 3), None);
+        assert_eq!(flat_book_count(&[]), 0);
     }
 
     /// 仮想化の行モデル: 日付バー + カードの行（1 行 `columns` 件）。リストは 1 行 1 件。
