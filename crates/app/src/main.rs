@@ -157,6 +157,12 @@ fn main() {
                 #[cfg(target_os = "linux")]
                 {
                     options.app_id = Some("com.megablacklabel.ligrol".to_string());
+                    // アプリ自身が gpui-kit の TitleBar を描くので、WM のタイトルバーは
+                    // 出さない（クライアント側装飾）。コンポジターが無い X11 では GPUI が
+                    // サーバー側装飾へフォールバックし、その場合は gpui-kit が自前の
+                    // ウィンドウ操作ボタンを描かない。
+                    options.window_decorations =
+                        Some(gpui_kit::WindowDecorations::Client);
                 }
                 cx.open_window(options, |window, cx| {
                     // ウィンドウを閉じる時に現在の配置・サイズを保存する。
