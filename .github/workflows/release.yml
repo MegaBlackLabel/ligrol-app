@@ -33,19 +33,29 @@ jobs:
       matrix:
         include:
           # arch だけだと macOS x86_64 と Windows x86_64 でファイル名/アーティファクト名が
-          # 衝突する（upload-artifact@v4 は同名で 409 になる）ため os_name も持たせる
+          # 衝突する（upload-artifact@v4 は同名で 409 になる）ため os_name も持たせる。
+          # Linux は 22.04 でビルドして古めの glibc に合わせる（Ubuntu 22.04 / 24.04 と
+          # Arch の新しい glibc で動く）。artifact_ext は更新フィードの選択（.tar.gz）にも使う。
           - os: macos-latest
             os_name: macos
             target: aarch64-apple-darwin
             arch: aarch64
+            artifact_ext: zip
           - os: macos-latest
             os_name: macos
             target: x86_64-apple-darwin
             arch: x86_64
+            artifact_ext: zip
           - os: windows-latest
             os_name: windows
             target: x86_64-pc-windows-msvc
             arch: x86_64
+            artifact_ext: zip
+          - os: ubuntu-22.04
+            os_name: linux
+            target: x86_64-unknown-linux-gnu
+            arch: x86_64
+            artifact_ext: tar.gz
     runs-on: ${{ matrix.os }}
     steps:
       # Actions は**完全なコミット SHA** で固定する（タグは付け替え可能）。
@@ -83,6 +93,33 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: .
+
+      # Linux の GUI / WebView はシステムライブラリへ動的リンクする（macOS / Windows のように
+      # 単体で完結しない）。ビルドに必要な開発パッケージだけを入れる。実行時依存は
+      # `packaging/arch/PKGBUILD.in` と docs/linux.md に列挙する。
+      - name: Install system deps (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libvulkan-dev \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libssl-dev \
+            pkg-config
 
       # `--locked`: 配布物が Cargo.lock のとおりにビルドされたことを保証する
       # （手元と配布物で依存が違う事故を防ぐ）。
@@ -146,6 +183,13 @@ jobs:
           fi
           echo "${sha}  pdfium.tgz" | shasum -a 256 -c -
           tar -xzf pdfium.tgz lib/libpdfium.dylib
+
+      # Linux も PDFium を実行時ロードする。取得元・SHA256 は scripts/fetch-pdfium.sh と
+      # 同じ（Linux-x64）。配布 tar.gz には libpdfium.so を実行ファイルの隣に入れる。
+      - name: Fetch pdfium (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash scripts/fetch-pdfium.sh
 
       # Developer ID の証明書を一時キーチェーンに入れる（macOS のみ）。
       # 秘密鍵は GitHub Secrets から環境変数で受け取る（コマンドライン引数に置くと
@@ -472,6 +516,39 @@ jobs:
           & pwsh @msixArgs
           if ($LASTEXITCODE -ne 0) { throw "MSIX の作成に失敗しました" }
 
+      # Linux は tar.gz（`ligrol/` ディレクトリ）で配る。アプリ内の自動更新は
+      # 実行ファイルの隣のディレクトリを丸ごと置き換える方式（gpui-updater）なので、
+      # このレイアウトのまま ~/.local/opt/ligrol などへ展開すれば自己更新できる。
+      # PKGBUILD で /usr に入れた場合は pacman 管理と判定され、自己更新は案内に切り替わる。
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ steps.ver.outputs.v }}"
+          target="${{ matrix.target }}"
+          stage="target/${target}/release/dist/ligrol"
+          rm -rf "target/${target}/release/dist"
+          mkdir -p "$stage"
+          cp "target/${target}/release/ligrol" "$stage/ligrol"
+          cp "target/${target}/release/ligrol-mcp" "$stage/ligrol-mcp"
+          cp crates/core/libpdfium.so "$stage/libpdfium.so"
+          strip "$stage/ligrol" "$stage/ligrol-mcp"
+          chmod 755 "$stage/ligrol" "$stage/ligrol-mcp"
+          # ライセンス・案内・デスクトップ統合（インストーラー相当）。
+          cp AI_GUIDE.md LICENSE "$stage/"
+          cp crates/app/assets/third-party/lucide-LICENSE.txt "$stage/"
+          cp crates/app/assets/third-party/pdfium-LICENSE.txt "$stage/"
+          cp crates/app/assets/app-icon/icon_256.png "$stage/ligrol.png"
+          cp packaging/linux/install.sh "$stage/install.sh"
+          cp packaging/linux/ligrol.desktop \
+            "$stage/com.megablacklabel.ligrol.desktop"
+          chmod 755 "$stage/install.sh"
+          # 更新フィード（`linux` + `.tar.gz`）が選ぶ名前。中身は `ligrol/` 1 ディレクトリ。
+          tar -C "target/${target}/release/dist" -czf \
+            "ligrol-${version}-${{ matrix.arch }}-linux.tar.gz" ligrol
+          tar -tzf "ligrol-${version}-${{ matrix.arch }}-linux.tar.gz" | head -20
+
       # 配布物の部品表（CycloneDX JSON）を作る。`Cargo.lock` と `cargo metadata` の両方から
       # 作るので、対象 triple と有効 feature に合った依存が入る（Rust の依存だけ。同梱する
       # `pdfium.dll` 等のネイティブ部品は別途 SHA256 で固定している）。
@@ -498,7 +575,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          files=(ligrol-*.zip ligrol-*.msi ligrol-*.dmg ligrol-*.msix)
+          files=(ligrol-*.zip ligrol-*.msi ligrol-*.dmg ligrol-*.msix ligrol-*.tar.gz)
           test "${#files[@]}" -gt 0
           for file in "${files[@]}"; do
             if command -v sha256sum > /dev/null 2>&1; then
@@ -518,7 +595,7 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: 'ligrol-${{ steps.ver.outputs.v }}-${{ matrix.arch }}-${{ matrix.os_name }}.zip'
+          subject-path: 'ligrol-${{ steps.ver.outputs.v }}-${{ matrix.arch }}-${{ matrix.os_name }}.${{ matrix.artifact_ext }}'
 
       # SBOM 自体も同じ配布物に結び付けて署名する。検証:
       #   gh attestation verify <zip> --repo MegaBlackLabel/ligrol-app \
@@ -527,7 +604,7 @@ jobs:
       - name: Attest SBOM
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: 'ligrol-${{ steps.ver.outputs.v }}-${{ matrix.arch }}-${{ matrix.os_name }}.zip'
+          subject-path: 'ligrol-${{ steps.ver.outputs.v }}-${{ matrix.arch }}-${{ matrix.os_name }}.${{ matrix.artifact_ext }}'
           sbom-path: 'ligrol-${{ steps.ver.outputs.v }}-${{ matrix.arch }}-${{ matrix.os_name }}.cdx.json'
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -536,6 +613,8 @@ jobs:
           path: |
             ligrol-${{ steps.ver.outputs.v }}-${{ matrix.arch }}-${{ matrix.os_name }}.zip
             ligrol-${{ steps.ver.outputs.v }}-${{ matrix.arch }}-${{ matrix.os_name }}.zip.sha256
+            ligrol-${{ steps.ver.outputs.v }}-${{ matrix.arch }}-${{ matrix.os_name }}.tar.gz
+            ligrol-${{ steps.ver.outputs.v }}-${{ matrix.arch }}-${{ matrix.os_name }}.tar.gz.sha256
             ligrol-${{ steps.ver.outputs.v }}-${{ matrix.arch }}-${{ matrix.os_name }}.cdx.json
             ligrol-*.msi
             ligrol-*.msi.sha256
@@ -706,11 +785,25 @@ jobs:
           while IFS= read -r -d '' file; do
             hash="$(sha256sum "$file" | cut -d' ' -f1)"
             printf '%s  %s\n' "$hash" "$(basename "$file")" >> SHA256SUMS
-          done < <(find artifacts -type f \( -name '*.zip' -o -name '*.msi' -o -name '*.dmg' -o -name '*.msix' \) -print0)
+          done < <(find artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.msi' -o -name '*.dmg' -o -name '*.msix' \) -print0)
           sort -k2 SHA256SUMS -o SHA256SUMS
           cat SHA256SUMS
 
-      # 直販の更新物（MSI / dmg）に minisign 署名を付ける。
+      # Arch / Omarchy 用の PKGBUILD（バイナリ配布物を pacman で管理する）を、
+      # 実際に配布する tar.gz の SHA256 で埋めてリリースに添付する。
+      - name: Generate PKGBUILD (Arch)
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          sha="$(awk -v f="ligrol-${version}-x86_64-linux.tar.gz" '$2 == f { print $1 }' SHA256SUMS)"
+          test -n "$sha"
+          sed -e "s/@VERSION@/${version}/g" -e "s/@SHA256@/${sha}/g" \
+            packaging/arch/PKGBUILD.in > PKGBUILD
+          grep -q "${sha}" PKGBUILD
+          cat PKGBUILD
+
+      # 直販の更新物（MSI / dmg / Linux tar.gz）に minisign 署名を付ける。
       # アプリは公開鍵を埋め込んだビルドで Strict（署名 + SHA256）になる。
       - name: Sign update artifacts (minisign)
         shell: bash
@@ -732,7 +825,7 @@ jobs:
             minisign -S -s "$RUNNER_TEMP/minisign.key" -m "$file" -t "version:${VERSION}"
             test -f "$file.minisig"
             count=$((count + 1))
-          done < <(find artifacts -type f \( -name '*.msi' -o -name '*.dmg' \) -print0)
+          done < <(find artifacts -type f \( -name '*.msi' -o -name '*.dmg' -o -name '*.tar.gz' \) -print0)
           rm -f "$RUNNER_TEMP/minisign.key"
           test "$count" -gt 0
           echo "署名した更新物: ${count} 件"
@@ -744,6 +837,9 @@ jobs:
           files: |
             artifacts/**/*.zip
             artifacts/**/*.zip.sha256
+            artifacts/**/*.tar.gz
+            artifacts/**/*.tar.gz.sha256
+            artifacts/**/*.tar.gz.minisig
             artifacts/**/*.msi
             artifacts/**/*.msi.sha256
             artifacts/**/*.msi.minisig
@@ -754,6 +850,7 @@ jobs:
             artifacts/**/*.dmg.minisig
             artifacts/**/*.cdx.json
             SHA256SUMS
+            PKGBUILD
           generate_release_notes: true
 
   # リリースに合わせて Homebrew tap（MegaBlackLabel/homebrew-tap）の cask を更新する。
