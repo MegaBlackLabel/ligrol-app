@@ -90,7 +90,7 @@ fn next_selection_index(
     Some(next as usize)
 }
 
-/// 選択中の出現（何日目の何冊目か）。`selected_index` は `flat_book_ids()` の通し番号。
+/// 選択中の出現（何日目の何冊目か）。`selected_index` は表示順に平坦化した本の通し番号。
 ///
 /// **本 id ではなく出現で選ぶ**（同じ本が複数の日に出ても選択枠は 1 つだけになる。
 /// 本 id で比べると、同じ本の全出現が同時に選択中になってしまう）。
@@ -104,6 +104,25 @@ fn selected_occurrence(
     for (day_index, day) in days.iter().enumerate() {
         if index < offset + day.items.len() {
             return Some((day_index, index - offset));
+        }
+        offset += day.items.len();
+    }
+    None
+}
+
+/// 平坦化した本の出現数（`flat_book_ids()` を作らずに数える）。
+///
+/// 選択移動 / Home / End のたびに `Vec<String>`（全件の `book.id` clone）を作らないため。
+fn flat_book_count(days: &[HistoryDay]) -> usize {
+    days.iter().map(|day| day.items.len()).sum()
+}
+
+/// 平坦化した位置の本 id（参照だけ返す）。範囲外は `None`。
+fn book_id_at(days: &[HistoryDay], index: usize) -> Option<&str> {
+    let mut offset = 0;
+    for day in days {
+        if index < offset + day.items.len() {
+            return Some(day.items[index - offset].book.id.as_str());
         }
         offset += day.items.len();
     }
@@ -472,7 +491,7 @@ impl HistoryView {
         // 行モデルは `days` から組むので、次の描画で組み直す（列数は描画時に分かる）
         self.rows_stale = true;
         // 選択位置を表示中の件数に合わせる（初回・範囲外は先頭）
-        let len = self.flat_book_ids().len();
+        let len = flat_book_count(&self.days);
         if len == 0 {
             self.selected_index = None;
         } else if self.selected_index.is_none_or(|index| index >= len) {
@@ -486,7 +505,10 @@ impl HistoryView {
         }
     }
 
-    /// 表示順（日付 → その日の並び）に平坦化した本の id（選択とキーボード操作用）。
+    /// 表示順（日付 → その日の並び）に平坦化した本の id（テストで表示順を確かめる用）。
+    ///
+    /// キー操作の経路では全件 clone を避けるため `flat_book_count` / `book_id_at` を使う。
+    #[cfg(test)]
     fn flat_book_ids(&self) -> Vec<String> {
         self.days
             .iter()
@@ -549,6 +571,9 @@ impl HistoryView {
             "left" | "h" => self.shift_selection(-1, 0, window, cx),
             "down" | "j" => self.shift_selection(0, 1, window, cx),
             "up" | "k" => self.shift_selection(0, -1, window, cx),
+            // Home / End: 先頭 / 末尾の本へ移動（スクロールも追従する）
+            "home" => self.jump_selection(false, cx),
+            "end" => self.jump_selection(true, cx),
             // 絞り込み中は解除だけして親（ワークスペース）の ESC 処理へ流さない
             "escape" if self.is_filtering() => {
                 cx.stop_propagation();
@@ -563,7 +588,7 @@ impl HistoryView {
         let Some(index) = self.selected_index else {
             return;
         };
-        let Some(book_id) = self.flat_book_ids().get(index).cloned() else {
+        let Some(book_id) = book_id_at(&self.days, index).map(str::to_string) else {
             return;
         };
         self.open_book(cx, &book_id);
@@ -571,7 +596,7 @@ impl HistoryView {
 
     /// 選択位置を移動する（カードは列数ぶんのグリッド移動、リストは ±1）。
     fn shift_selection(&mut self, dx: i64, dy: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let len = self.flat_book_ids().len();
+        let len = flat_book_count(&self.days);
         let cols = if self.view_mode == ViewMode::List {
             1
         } else {
@@ -590,6 +615,29 @@ impl HistoryView {
             }
             cx.notify();
         }
+    }
+
+    /// Home / End: 先頭 / 末尾の本を選択し、その行が見える位置までスクロールする。
+    fn jump_selection(&mut self, to_end: bool, cx: &mut Context<Self>) {
+        let len = flat_book_count(&self.days);
+        if len == 0 {
+            return;
+        }
+        let index = if to_end { len - 1 } else { 0 };
+        self.selected_index = Some(index);
+        if to_end {
+            if let Some(row_index) = self.row_index_of_item(index) {
+                self.list_state.scroll_to_reveal_item(row_index);
+            }
+        } else {
+            // 先頭の本は日付バーの下にある。本だけを見せると日付バーが隠れるので、
+            // リストそのものの先頭（最初の日付バー）へ戻す。
+            self.list_state.scroll_to(gpui_kit::ListOffset {
+                item_ix: 0,
+                offset_in_item: gpui_kit::px(0.0),
+            });
+        }
+        cx.notify();
     }
 
     /// 絞り込みを全部解除する（ESC / 「全項目」）。
@@ -2285,6 +2333,20 @@ mod tests {
         assert_eq!(next_selection_index(Some(5), 10, 0, -1, 4), Some(1));
     }
 
+    /// 件数と id 参照は、全件の id を clone した `Vec` を作らずに求められること
+    /// （選択移動 / Home / End のたびに履歴全件を clone しないため）。
+    #[test]
+    fn flat_book_helpers_count_occurrences_and_resolve_ids() {
+        let days = vec![
+            test_history_day("2026-09-13", 2),
+            test_history_day("2026-09-12", 1),
+        ];
+        assert_eq!(flat_book_count(&days), 3);
+        assert_eq!(book_id_at(&days, 0), Some("2026-09-13-0"));
+        assert_eq!(book_id_at(&days, 3), None);
+        assert_eq!(flat_book_count(&[]), 0);
+    }
+
     /// 仮想化の行モデル: 日付バー + カードの行（1 行 `columns` 件）。リストは 1 行 1 件。
     #[test]
     fn rows_are_day_bars_and_item_rows() {
@@ -3394,6 +3456,63 @@ mod tests {
         assert!(
             view.read_with(cx, |this, _| this.list_state.logical_scroll_top().item_ix) > 0,
             "選択した本の行が見える位置へスクロールしていない（先頭のまま）"
+        );
+    }
+
+    /// Home / End で履歴の先頭 / 末尾の本へ移動し、その行が見える位置までスクロールする。
+    #[gpui_kit::test]
+    async fn home_and_end_jump_to_the_first_and_last_book(cx: &mut gpui_kit::TestAppContext) {
+        use chrono::Duration;
+        cx.update(gpui_kit::component::init);
+        cx.update(crate::app_state::AppState::init_test);
+        let noon = local_noon();
+        for day in 0..30 {
+            let id = format!("b{day}");
+            seed_book(cx, &id, "本", "techbookfest");
+            add_session(cx, &format!("s{day}"), &id, noon - Duration::days(day), 5);
+        }
+
+        let view = cx.new(HistoryView::new);
+        let window = cx.open_window(
+            gpui_kit::Size {
+                width: gpui_kit::px(1200.0),
+                height: gpui_kit::px(800.0),
+            },
+            |window, cx| gpui_kit::component::Root::new(view.clone(), window, cx),
+        );
+        let visual = gpui_kit::VisualTestContext::from_window(*window, cx).into_mut();
+        view.update(cx, |this, cx| {
+            this.view_mode = ViewMode::List;
+            cx.notify();
+        });
+        for _ in 0..4 {
+            visual.update(|window, cx| {
+                let arena_clear = window.draw(cx);
+                arena_clear.clear(cx);
+            });
+        }
+
+        visual.simulate_keystrokes("end");
+        assert_eq!(
+            view.read_with(cx, |this, _| this.selected_index),
+            Some(29),
+            "End で最後の本が選択されていない"
+        );
+        assert!(
+            view.read_with(cx, |this, _| this.list_state.logical_scroll_top().item_ix) > 0,
+            "End で最後の本の行までスクロールしていない"
+        );
+
+        visual.simulate_keystrokes("home");
+        assert_eq!(
+            view.read_with(cx, |this, _| this.selected_index),
+            Some(0),
+            "Home で先頭の本が選択されていない"
+        );
+        assert_eq!(
+            view.read_with(cx, |this, _| this.list_state.logical_scroll_top().item_ix),
+            0,
+            "Home で履歴の先頭へ戻っていない"
         );
     }
 
