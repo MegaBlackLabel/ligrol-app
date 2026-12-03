@@ -76,7 +76,16 @@ fn main() {
         }
     }
 
-    gpui_kit::application()
+    // Linux は **X11（XWayland 含む）で起動する**。ログイン用の WebKitGTK は GTK の
+    // 子ウィンドウ方式で、Wayland の GPUI サーフェスには載せられない（gpui-webview の
+    // Linux 実装が X11 のウィンドウハンドルを要求する）。Hyprland / GNOME Wayland では
+    // XWayland が DISPLAY を出すため、そのまま動く。
+    #[cfg(target_os = "linux")]
+    let application = gpui_kit::platform::linux(gpui_kit::WindowingModes::X11);
+    #[cfg(not(target_os = "linux"))]
+    let application = gpui_kit::application();
+
+    application
         .with_assets(AppAssets)
         .run(move |cx| {
             // Must be called before using any GPUI Component features.
@@ -142,6 +151,19 @@ fn main() {
                     width: min_width,
                     height: gpui_kit::px(0.0),
                 });
+                // Linux の Wayland app_id / X11 WM_CLASS。デスクトップファイル
+                // （`com.megablacklabel.ligrol.desktop`）と一致させると、タスクバー /
+                // ドックでアイコンと名前が正しく出る（GPUI の Linux 実装はこの値を使う）。
+                #[cfg(target_os = "linux")]
+                {
+                    options.app_id = Some("com.megablacklabel.ligrol".to_string());
+                    // アプリ自身が gpui-kit の TitleBar を描くので、WM のタイトルバーは
+                    // 出さない（クライアント側装飾）。コンポジターが無い X11 では GPUI が
+                    // サーバー側装飾へフォールバックし、その場合は gpui-kit が自前の
+                    // ウィンドウ操作ボタンを描かない。
+                    options.window_decorations =
+                        Some(gpui_kit::WindowDecorations::Client);
+                }
                 cx.open_window(options, |window, cx| {
                     // ウィンドウを閉じる時に現在の配置・サイズを保存する。
                     // 終了時確認ダイアログを一度だけ出す（request_exit_upload_check）。

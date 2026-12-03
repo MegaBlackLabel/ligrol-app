@@ -19,7 +19,9 @@ pub mod tbf_login;
 use std::collections::BTreeMap;
 
 use gpui_kit::AppContext as _;
-use gpui_kit::gpui::{App, Context, Entity, Window};
+use gpui_kit::gpui::{Context, Entity, Window};
+#[cfg(any(windows, target_os = "macos"))]
+use gpui_kit::gpui::App;
 use gpui_webview::{WebView, WebViewHandle};
 use ligrol_core::download_url::host_within;
 use ligrol_core::session_cookies::CookieEntry;
@@ -180,7 +182,28 @@ fn create_login_webview_reported<T: 'static>(
         .detach();
     }
 
-    #[cfg(not(windows))]
+    // Linux は GTK の WebView を X11 の子ウィンドウとして載せる（gpui-webview の Linux 実装）。
+    // NSView の装着待ちが無く、GTK の初期化も `WebView::build` が行うので、その場で作ってよい。
+    // ウィンドウは X11（XWayland 含む）で動いている必要がある（main.rs の `platform::linux`）。
+    #[cfg(target_os = "linux")]
+    {
+        match gpui_webview::WebView::build(build(), window, cx) {
+            Ok(webview) => {
+                let entity = cx.new(|_| webview);
+                entity.update(cx, |view, _| {
+                    view.load_url(initial_url);
+                    view.hide();
+                });
+                on_result(this, Some(entity), window, cx);
+            }
+            Err(error) => {
+                log::error!("webview: build failed: {error:?} | {error}");
+                on_result(this, None, window, cx);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     {
         // Windows と同じく**タスクへ出す**。macOS の wry はメッセージループを回さないので
         // 借用衝突は起きないが、**親の NSView がウィンドウに載っていない**状態で作ると、
@@ -273,7 +296,7 @@ fn create_login_webview_reported<T: 'static>(
 ///
 /// `lb-wry` は `ns_view.window().unwrap()` を通るため、属していない（nil）まま渡すと
 /// アプリごと abort する（lb-wry 0.53.3 の wkwebview/mod.rs:383）。
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn login_view_is_in_window(window: &mut Window) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
@@ -374,6 +397,10 @@ pub(crate) fn clear_login_webview_data<T: 'static>(
 }
 
 /// 生成済み WebView を gpui の entity にして、初期 URL を開いて隠す。
+///
+/// Linux は `gpui_webview::WebView::build` が返す entity を直接使うため、この経路
+/// （lb-wry の生 WebView を包む）は Windows / macOS だけで使う。
+#[cfg(any(windows, target_os = "macos"))]
 fn attach_webview(
     webview: lb_wry::WebView,
     initial_url: &str,

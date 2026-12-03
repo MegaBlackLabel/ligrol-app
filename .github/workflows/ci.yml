@@ -80,6 +80,90 @@ jobs:
           cargo test -p nartik -p ligrol-core --locked
           cargo build -p ligrol -p ligrol-mcp --locked
 
+  # Linux はこれまで core クレートだけを検証していた（アプリの GUI 依存が多いため）。
+  # Ubuntu / Arch（Omarchy）向けの配布物を作る前提として、**アプリ本体がビルドできる**
+  # ことをここで固定する。22.04 を使い、古めの glibc でビルドして互換性を広く取る。
+  linux-build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          workspaces: .
+
+      - name: Install system deps (Linux app)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libvulkan-dev \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libssl-dev \
+            pkg-config
+
+      - name: Fetch PDFium (runtime library for PDF rendering)
+        run: bash scripts/fetch-pdfium.sh
+
+      - name: Build app (Linux)
+        run: cargo build -p ligrol -p ligrol-mcp --locked
+
+      # 配布 tar.gz のレイアウトと実行時リンクを確認する（署名なしのスモーク）。
+      # `tar -t | grep -q` は grep が先に閉じて tar が SIGPIPE で失敗するため、
+      # 一覧をファイルに出してから照合する。
+      - name: Package smoke (Linux)
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version *= *"\(.*\)".*/\1/p' Cargo.toml | head -1)"
+          test -n "$version"
+          bash scripts/package-linux.sh "$version" target/debug x86_64
+          tar -tzf "ligrol-${version}-x86_64-linux.tar.gz" > target/linux-tar-list.txt
+          grep -qx 'ligrol/libpdfium.so' target/linux-tar-list.txt
+          grep -qx 'ligrol/ligrol-mcp' target/linux-tar-list.txt
+          grep -qx 'ligrol/ligrol' target/linux-tar-list.txt
+
+          # install.sh が実際に ~/.local 相当へ入れて、symlink と desktop を作れること。
+          tmp="$(mktemp -d)"
+          tar -xzf "ligrol-${version}-x86_64-linux.tar.gz" -C "$tmp"
+          HOME="$tmp/home" XDG_BIN_HOME="$tmp/bin" XDG_DATA_HOME="$tmp/share" \
+            LIGROL_INSTALL_DIR="$tmp/opt/ligrol" bash "$tmp/ligrol/install.sh"
+          test -x "$tmp/opt/ligrol/ligrol"
+          test -L "$tmp/bin/ligrol"
+          test -L "$tmp/bin/ligrol-mcp"
+          test -f "$tmp/share/icons/hicolor/256x256/apps/ligrol.png"
+          grep -q "Exec=\"$tmp/opt/ligrol/ligrol\"" \
+            "$tmp/share/applications/com.megablacklabel.ligrol.desktop"
+          rm -rf "$tmp"
+
+          if ldd target/debug/ligrol | grep -q 'not found'; then
+            ldd target/debug/ligrol
+            exit 1
+          fi
+
+      # cfg(linux) のコードは Windows / macOS の clippy では検査できない。ここで
+      # アプリ本体とテストターゲットをまとめて lint する。
+      - name: Clippy (Linux app)
+        run: cargo clippy -p ligrol --all-targets --locked -- -D warnings
+
+      # アプリのテストは GUI を出さないテストプラットフォーム（gpui test-support）で走る。
+      - name: Test (Linux app)
+        run: cargo test -p ligrol --lib --locked
+
   # 依存の既知脆弱性を継続的に確認する。例外（許容する勧告）は `.cargo/audit.toml` に
   # 「理由」と「見直し時期」つきで列挙し、**それ以外は失敗させる**。
   audit:

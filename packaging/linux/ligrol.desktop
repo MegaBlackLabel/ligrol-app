@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ligrol
+Comment=購入した電子書籍の同人誌を読むビューアー
+Exec=ligrol %U
+Icon=ligrol
+Terminal=false
+Categories=Graphics;Viewer;
+MimeType=application/pdf;application/epub+zip;application/zip;
+StartupWMClass=com.megablacklabel.ligrol
+Keywords=ebook;pdf;epub;manga;doujinshi;
