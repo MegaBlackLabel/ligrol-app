@@ -168,8 +168,11 @@ cargo build --release -p ligrol -p ligrol-mcp
 cargo test -p nartik -p ligrol-core
 ```
 
-CI（`.github/workflows/ci.yml` の `linux-build`）が **Ubuntu 22.04 でアプリ本体のビルド**を検証する。
-配布ビルドも Ubuntu 22.04 で行い、古めの glibc に合わせている（Ubuntu 24.04 / Arch で動く）。
+CI（`.github/workflows/ci.yml` の `linux-build`）が **Ubuntu 22.04 でアプリ本体のビルド・
+clippy・アプリテスト・配布 tar.gz のレイアウト・`ldd`（未解決ライブラリが無いこと）** を検証する。
+配布物の作成は `scripts/package-linux.sh <version> <profile-dir> <arch>` に共通化しており、
+リリースワークフローも同じスクリプトを使う。配布ビルドは Ubuntu 22.04 で行い、
+古めの glibc に合わせている（Ubuntu 24.04 / Arch で動く）。
 
 ---
 
