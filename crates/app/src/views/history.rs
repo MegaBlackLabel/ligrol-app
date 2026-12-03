@@ -549,6 +549,9 @@ impl HistoryView {
             "left" | "h" => self.shift_selection(-1, 0, window, cx),
             "down" | "j" => self.shift_selection(0, 1, window, cx),
             "up" | "k" => self.shift_selection(0, -1, window, cx),
+            // Home / End: 先頭 / 末尾の本へ移動（スクロールも追従する）
+            "home" => self.jump_selection(false, cx),
+            "end" => self.jump_selection(true, cx),
             // 絞り込み中は解除だけして親（ワークスペース）の ESC 処理へ流さない
             "escape" if self.is_filtering() => {
                 cx.stop_propagation();
@@ -590,6 +593,29 @@ impl HistoryView {
             }
             cx.notify();
         }
+    }
+
+    /// Home / End: 先頭 / 末尾の本を選択し、その行が見える位置までスクロールする。
+    fn jump_selection(&mut self, to_end: bool, cx: &mut Context<Self>) {
+        let len = self.flat_book_ids().len();
+        if len == 0 {
+            return;
+        }
+        let index = if to_end { len - 1 } else { 0 };
+        self.selected_index = Some(index);
+        if to_end {
+            if let Some(row_index) = self.row_index_of_item(index) {
+                self.list_state.scroll_to_reveal_item(row_index);
+            }
+        } else {
+            // 先頭の本は日付バーの下にある。本だけを見せると日付バーが隠れるので、
+            // リストそのものの先頭（最初の日付バー）へ戻す。
+            self.list_state.scroll_to(gpui_kit::ListOffset {
+                item_ix: 0,
+                offset_in_item: gpui_kit::px(0.0),
+            });
+        }
+        cx.notify();
     }
 
     /// 絞り込みを全部解除する（ESC / 「全項目」）。
@@ -3394,6 +3420,63 @@ mod tests {
         assert!(
             view.read_with(cx, |this, _| this.list_state.logical_scroll_top().item_ix) > 0,
             "選択した本の行が見える位置へスクロールしていない（先頭のまま）"
+        );
+    }
+
+    /// Home / End で履歴の先頭 / 末尾の本へ移動し、その行が見える位置までスクロールする。
+    #[gpui_kit::test]
+    async fn home_and_end_jump_to_the_first_and_last_book(cx: &mut gpui_kit::TestAppContext) {
+        use chrono::Duration;
+        cx.update(gpui_kit::component::init);
+        cx.update(crate::app_state::AppState::init_test);
+        let noon = local_noon();
+        for day in 0..30 {
+            let id = format!("b{day}");
+            seed_book(cx, &id, "本", "techbookfest");
+            add_session(cx, &format!("s{day}"), &id, noon - Duration::days(day), 5);
+        }
+
+        let view = cx.new(HistoryView::new);
+        let window = cx.open_window(
+            gpui_kit::Size {
+                width: gpui_kit::px(1200.0),
+                height: gpui_kit::px(800.0),
+            },
+            |window, cx| gpui_kit::component::Root::new(view.clone(), window, cx),
+        );
+        let visual = gpui_kit::VisualTestContext::from_window(*window, cx).into_mut();
+        view.update(cx, |this, cx| {
+            this.view_mode = ViewMode::List;
+            cx.notify();
+        });
+        for _ in 0..4 {
+            visual.update(|window, cx| {
+                let arena_clear = window.draw(cx);
+                arena_clear.clear(cx);
+            });
+        }
+
+        visual.simulate_keystrokes("end");
+        assert_eq!(
+            view.read_with(cx, |this, _| this.selected_index),
+            Some(29),
+            "End で最後の本が選択されていない"
+        );
+        assert!(
+            view.read_with(cx, |this, _| this.list_state.logical_scroll_top().item_ix) > 0,
+            "End で最後の本の行までスクロールしていない"
+        );
+
+        visual.simulate_keystrokes("home");
+        assert_eq!(
+            view.read_with(cx, |this, _| this.selected_index),
+            Some(0),
+            "Home で先頭の本が選択されていない"
+        );
+        assert_eq!(
+            view.read_with(cx, |this, _| this.list_state.logical_scroll_top().item_ix),
+            0,
+            "Home で履歴の先頭へ戻っていない"
         );
     }
 

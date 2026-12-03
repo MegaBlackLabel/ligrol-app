@@ -1287,6 +1287,13 @@ pub struct BookshelfView {
     scroll_before_filter: Option<f32>,
     /// 直前の描画で絞り込み中だったか（適用・解除の切り替えの検出用）。
     was_filtering: bool,
+    /// 本棚側で最後に見ていたスクロール位置（リスト全体に対する割合 0.0..=1.0）。
+    /// お気に入り画面とリスト状態を共有しているため、切り替え時に控えて戻す。
+    shelf_scroll_fraction: Option<f32>,
+    /// お気に入り画面側で最後に見ていたスクロール位置（同上）。
+    favorites_scroll_fraction: Option<f32>,
+    /// 次の描画で復元するスクロール位置（お気に入り ↔ 本棚の切り替え時）。
+    pending_scroll_restore: Option<f32>,
     /// 並び替えの項目（既定: 購入日の新しい順 = 従来の並び）
     sort_field: SortField,
     /// 昇順か（既定は降順 = 新しい順 / 多い順）
@@ -1926,6 +1933,9 @@ impl BookshelfView {
             filtered_dirty: true,
             scroll_before_filter: None,
             was_filtering: false,
+            shelf_scroll_fraction: None,
+            favorites_scroll_fraction: None,
+            pending_scroll_restore: None,
             sort_field: sort.0,
             sort_ascending: sort.1,
             last_search: String::new(),
@@ -2164,6 +2174,9 @@ impl BookshelfView {
             "left" | "h" => self.shift_selection(-1, 0, window, cx),
             "down" | "j" => self.shift_selection(0, 1, window, cx),
             "up" | "k" => self.shift_selection(0, -1, window, cx),
+            // Home / End: 先頭 / 末尾の本へ移動（スクロールも追従する）
+            "home" => self.jump_selection(false, window, cx),
+            "end" => self.jump_selection(true, window, cx),
             // Backspace: 選択中（＝フォーカス位置）の本のダウンロード中止を確認する。
             // 進行中でなければ何もしない（絞り込み解除など他の操作は無い）。
             "backspace" => {
@@ -2225,6 +2238,27 @@ impl BookshelfView {
             }
             cx.notify();
         }
+    }
+
+    /// Home / End: 先頭 / 末尾の本を選択し、その行が見える位置までスクロールする。
+    ///
+    /// 仮想化リストは全体の高さを持たないため「一番下」へは直接飛べない。末尾の
+    /// アイテム（カード表示は最終行）を `scroll_to_reveal_item` で見せるのが、
+    /// 件数ぶんの高さ計算をせずに済む最短経路。
+    fn jump_selection(&mut self, to_end: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.filtered.is_empty() {
+            return;
+        }
+        let index = if to_end { self.filtered.len() - 1 } else { 0 };
+        self.selected_index = Some(index);
+        // 選択行が見えるようにスクロールを連動させる（shift_selection と同じ）
+        if self.view_mode == ViewMode::List {
+            self.list_rows_state.scroll_to_reveal_item(index);
+        } else {
+            let cols = Self::columns_for_width(window.bounds().size.width.as_f32());
+            self.list_state.scroll_to_reveal_item(index / cols);
+        }
+        cx.notify();
     }
 
     /// 設定画面の非表示解除・切り替えをカードに軽量反映する
@@ -6271,6 +6305,24 @@ impl BookshelfView {
         if self.favorites_only == on {
             return;
         }
+        // 本棚とお気に入りは同じリスト状態を共有している。件数が大きく変わるため
+        // 割合の引き継ぎだけでは戻ったときに先頭へ寄ってしまう（お気に入りが 0〜数件
+        // なら割合 0 になる）。切り替え前の位置を画面ごとに控え、戻すときは
+        // その画面で最後に見ていた位置へ戻す。
+        let fraction = list_scroll_fraction(self.active_list());
+        if self.favorites_only {
+            self.favorites_scroll_fraction = Some(fraction);
+        } else {
+            self.shelf_scroll_fraction = Some(fraction);
+        }
+        self.pending_scroll_restore = Some(
+            if on {
+                self.favorites_scroll_fraction
+            } else {
+                self.shelf_scroll_fraction
+            }
+            .unwrap_or(0.0),
+        );
         self.favorites_only = on;
         self.filtered_dirty = true;
         cx.notify();
@@ -8555,8 +8607,10 @@ impl Render for BookshelfView {
         // 表紙は可視になった行から順に読む（前の描画で「見えていた範囲」を使う）。
         // デコード結果は `cover_cache` に貯め、予算を超えたぶんはここで GPU ごと捨てる。
         self.apply_cover_requests(window, cx);
-        // 絞り込みの適用・解除でスクロール位置を失わないようにする（下のリスト構築で使う）
-        let scroll_target = self.filter_scroll_target(cx);
+        // 絞り込みの適用・解除でスクロール位置を失わないようにする（下のリスト構築で使う）。
+        // お気に入り ↔ 本棚の切り替えでは、その画面で最後に見ていた位置を優先して戻す。
+        let filter_target = self.filter_scroll_target(cx);
+        let scroll_target = self.pending_scroll_restore.take().or(filter_target);
         if !self.auto_download_started {
             self.auto_download_started = true;
             self.auto_download_favorites(cx);
@@ -18390,6 +18444,232 @@ mod tests {
         view.update(cx, |this, cx| this.toggle_tag(cx, "react"));
         draw_frames(&mut *visual);
         assert_eq!(row(cx), 4, "リスト表示でも解除で元の位置へ戻ること");
+    }
+
+    /// Home / End で先頭 / 末尾の本へ選択を移し、その行が見える位置までスクロールする。
+    #[gpui_kit::test]
+    async fn home_and_end_jump_to_the_first_and_last_item(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::component::init);
+        cx.update(AppState::init_test);
+        for i in 0..40 {
+            seed_shelf_item(
+                cx,
+                &format!("db-{i}"),
+                &format!("本{i:02}"),
+                "サークルA",
+                None,
+            );
+        }
+        let view = cx.new(BookshelfView::new);
+        view.update(cx, |this, _| this.view_mode = ViewMode::List);
+        let window = open_shelf(cx, &view);
+        let visual = gpui_kit::VisualTestContext::from_window(*window, cx).into_mut();
+        draw_frames(&mut *visual);
+        assert!(
+            !rendered(&mut *visual, "book-list-db-39"),
+            "前提: 最後の本は最初は画面外"
+        );
+
+        press_key(&mut *visual, "end");
+        assert_eq!(
+            view.read_with(cx, |this, _| this.selected_index),
+            Some(39),
+            "End で最後の本が選択されていない"
+        );
+        draw_frames(&mut *visual);
+        assert!(
+            rendered(&mut *visual, "book-list-db-39"),
+            "End で最後の行までスクロールしていない"
+        );
+
+        press_key(&mut *visual, "home");
+        assert_eq!(
+            view.read_with(cx, |this, _| this.selected_index),
+            Some(0),
+            "Home で先頭の本が選択されていない"
+        );
+        draw_frames(&mut *visual);
+        assert!(
+            rendered(&mut *visual, "book-list-db-0"),
+            "Home で先頭の行まで戻っていない"
+        );
+        assert_eq!(
+            view.read_with(cx, |this, _| this
+                .list_rows_state
+                .logical_scroll_top()
+                .item_ix),
+            0,
+            "Home でリストの先頭へ戻っていない"
+        );
+    }
+
+    /// カード表示でも Home / End が効く（End は最終行までスクロールする）。
+    #[gpui_kit::test]
+    async fn home_and_end_work_in_card_mode(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::component::init);
+        cx.update(AppState::init_test);
+        for i in 0..40 {
+            seed_shelf_item(
+                cx,
+                &format!("db-{i}"),
+                &format!("本{i:02}"),
+                "サークルA",
+                None,
+            );
+        }
+        let view = cx.new(BookshelfView::new);
+        let window = open_shelf(cx, &view);
+        let visual = gpui_kit::VisualTestContext::from_window(*window, cx).into_mut();
+        draw_frames(&mut *visual);
+        let top = |cx: &mut TestAppContext| {
+            view.read_with(cx, |this: &BookshelfView, _| {
+                this.list_state.logical_scroll_top().item_ix
+            })
+        };
+        assert_eq!(top(cx), 0, "前提: 先頭から始まる");
+
+        press_key(&mut *visual, "end");
+        assert_eq!(
+            view.read_with(cx, |this, _| this.selected_index),
+            Some(39),
+            "End で最後の本が選択されていない"
+        );
+        draw_frames(&mut *visual);
+        assert!(top(cx) > 0, "End で最終行までスクロールしていない");
+
+        press_key(&mut *visual, "home");
+        assert_eq!(
+            view.read_with(cx, |this, _| this.selected_index),
+            Some(0),
+            "Home で先頭の本が選択されていない"
+        );
+        draw_frames(&mut *visual);
+        assert_eq!(top(cx), 0, "Home でグリッドの先頭へ戻っていない");
+    }
+
+    /// お気に入り画面へ移動して本棚へ戻っても、本棚のスクロール位置が保たれること。
+    ///
+    /// お気に入りは本棚と同じビュー・同じリスト状態を共有する。件数が大きく変わるため、
+    /// 割合の引き継ぎだけでは戻ったときに先頭へ寄ってしまう。
+    #[gpui_kit::test]
+    async fn returning_from_favorites_keeps_the_shelf_scroll_position(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::component::init);
+        cx.update(AppState::init_test);
+        for i in 0..40 {
+            seed_sort_item(
+                cx,
+                "fanza",
+                &format!("db-{i}"),
+                &format!("本{i:02}"),
+                None,
+                None,
+            );
+        }
+        cx.update(|cx| {
+            let db = &AppState::global(cx).db_pool;
+            bookshelf::set_favorite(db, "fanza", "db-0", true).unwrap();
+        });
+        let view = cx.new(BookshelfView::new);
+        let window = cx.open_window(
+            gpui_kit::Size {
+                width: gpui_kit::px(1280.0),
+                height: gpui_kit::px(800.0),
+            },
+            |window, cx| gpui_kit::component::Root::new(view.clone(), window, cx),
+        );
+        let visual = gpui_kit::VisualTestContext::from_window(*window, cx).into_mut();
+        draw_frames(&mut *visual);
+        assert_eq!(
+            view.read_with(cx, |this, _| this.filtered.len()),
+            40,
+            "前提: 本棚に 40 冊出ている"
+        );
+
+        view.update(cx, |this, _| {
+            this.list_state.scroll_to(gpui_kit::ListOffset {
+                item_ix: 5,
+                offset_in_item: gpui_kit::px(0.0),
+            });
+        });
+        draw_frames(&mut *visual);
+        assert_eq!(
+            view.read_with(cx, |this, _| this.list_state.logical_scroll_top().item_ix),
+            5,
+            "前提: 本棚をスクロールできている"
+        );
+
+        // お気に入り（1 冊）へ → 本棚へ戻る
+        view.update(cx, |this, cx| this.set_favorites_only(true, cx));
+        draw_frames(&mut *visual);
+        assert_eq!(
+            view.read_with(cx, |this, _| this.filtered.len()),
+            1,
+            "前提: お気に入りは 1 冊"
+        );
+        view.update(cx, |this, cx| this.set_favorites_only(false, cx));
+        draw_frames(&mut *visual);
+        assert_eq!(
+            view.read_with(cx, |this, _| this.list_state.logical_scroll_top().item_ix),
+            5,
+            "お気に入りから戻ったら本棚のスクロール位置へ戻ること"
+        );
+    }
+
+    /// リスト表示でも同じ（お気に入りから戻ったら位置を保つ）。
+    #[gpui_kit::test]
+    async fn returning_from_favorites_keeps_the_shelf_scroll_position_in_list_mode(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::component::init);
+        cx.update(AppState::init_test);
+        for i in 0..40 {
+            seed_sort_item(
+                cx,
+                "fanza",
+                &format!("db-{i}"),
+                &format!("本{i:02}"),
+                None,
+                None,
+            );
+        }
+        cx.update(|cx| {
+            let db = &AppState::global(cx).db_pool;
+            bookshelf::set_favorite(db, "fanza", "db-0", true).unwrap();
+        });
+        let view = cx.new(BookshelfView::new);
+        view.update(cx, |this, _| this.view_mode = ViewMode::List);
+        let window = open_shelf(cx, &view);
+        let visual = gpui_kit::VisualTestContext::from_window(*window, cx).into_mut();
+        draw_frames(&mut *visual);
+
+        view.update(cx, |this, _| {
+            this.list_rows_state.scroll_to(gpui_kit::ListOffset {
+                item_ix: 20,
+                offset_in_item: gpui_kit::px(0.0),
+            });
+        });
+        draw_frames(&mut *visual);
+        assert_eq!(
+            view.read_with(cx, |this, _| this
+                .list_rows_state
+                .logical_scroll_top()
+                .item_ix),
+            20,
+            "前提: リスト表示でスクロールできている"
+        );
+
+        view.update(cx, |this, cx| this.set_favorites_only(true, cx));
+        draw_frames(&mut *visual);
+        view.update(cx, |this, cx| this.set_favorites_only(false, cx));
+        draw_frames(&mut *visual);
+        assert_eq!(
+            view.read_with(cx, |this, _| this
+                .list_rows_state
+                .logical_scroll_top()
+                .item_ix),
+            20,
+            "リスト表示でもお気に入りから戻ったら位置を保つこと"
+        );
     }
 
     /// 取り込み確認は、選択肢が多くてもフッターのボタンが画面内に残ること。
