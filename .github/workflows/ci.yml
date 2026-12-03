@@ -136,6 +136,20 @@ jobs:
           grep -qx 'ligrol/libpdfium.so' target/linux-tar-list.txt
           grep -qx 'ligrol/ligrol-mcp' target/linux-tar-list.txt
           grep -qx 'ligrol/ligrol' target/linux-tar-list.txt
+
+          # install.sh が実際に ~/.local 相当へ入れて、symlink と desktop を作れること。
+          tmp="$(mktemp -d)"
+          tar -xzf "ligrol-${version}-x86_64-linux.tar.gz" -C "$tmp"
+          HOME="$tmp/home" XDG_BIN_HOME="$tmp/bin" XDG_DATA_HOME="$tmp/share" \
+            LIGROL_INSTALL_DIR="$tmp/opt/ligrol" bash "$tmp/ligrol/install.sh"
+          test -x "$tmp/opt/ligrol/ligrol"
+          test -L "$tmp/bin/ligrol"
+          test -L "$tmp/bin/ligrol-mcp"
+          test -f "$tmp/share/icons/hicolor/256x256/apps/ligrol.png"
+          grep -q "Exec=\"$tmp/opt/ligrol/ligrol\"" \
+            "$tmp/share/applications/com.megablacklabel.ligrol.desktop"
+          rm -rf "$tmp"
+
           if ldd target/debug/ligrol | grep -q 'not found'; then
             ldd target/debug/ligrol
             exit 1
