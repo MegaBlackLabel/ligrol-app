@@ -395,6 +395,10 @@ pub(crate) fn clear_login_webview_data<T: 'static>(
 }
 
 /// 生成済み WebView を gpui の entity にして、初期 URL を開いて隠す。
+///
+/// Linux は `gpui_webview::WebView::build` が返す entity を直接使うため、この経路
+/// （lb-wry の生 WebView を包む）は Windows / macOS だけで使う。
+#[cfg(any(windows, target_os = "macos"))]
 fn attach_webview(
     webview: lb_wry::WebView,
     initial_url: &str,
