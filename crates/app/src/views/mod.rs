@@ -19,7 +19,9 @@ pub mod tbf_login;
 use std::collections::BTreeMap;
 
 use gpui_kit::AppContext as _;
-use gpui_kit::gpui::{App, Context, Entity, Window};
+use gpui_kit::gpui::{Context, Entity, Window};
+#[cfg(any(windows, target_os = "macos"))]
+use gpui_kit::gpui::App;
 use gpui_webview::{WebView, WebViewHandle};
 use ligrol_core::download_url::host_within;
 use ligrol_core::session_cookies::CookieEntry;
