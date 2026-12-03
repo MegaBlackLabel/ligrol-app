@@ -122,6 +122,9 @@ Secret Service が無いと、ログイン（Cookie の保存）や取り込み�
 
 - Wayland（Hyprland）と X11（XWayland）の両方で動く。ウィンドウの `app_id` /
   `WM_CLASS` は `com.megablacklabel.ligrol` で、デスクトップエントリと一致させている。
+  タイトルバーはアプリが描くため、Linux ではクライアント側装飾を要求する。
+  コンポジターの無い X11 ではサーバー側装飾へフォールバックし、WM のタイトルバーと
+  二重に見えることがある（Ubuntu GNOME / Omarchy の Hyprland はコンポジターありで問題なし）。
 - **ログイン画面（技術書典 / BOOTH / FANZA / DLsite / Google）が真っ白・落ちる場合**は
   WebKitGTK の DMABUF / 合成を無効にして起動する:
 
