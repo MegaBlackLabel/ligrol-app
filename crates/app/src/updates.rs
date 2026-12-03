@@ -261,6 +261,16 @@ pub fn asset_patterns() -> Vec<String> {
     }
 }
 
+/// Linux の tar.gz 配布は実行ファイルの隣に `ligrol-mcp` と `libpdfium.so` を置く。
+/// この構成のときだけ**ディレクトリ**を install root にする（gpui-updater の Linux 実装は
+/// 実行ファイルを渡すとバイナリ 1 個だけ置換するため、MCP と PDFium が古い版のまま残る）。
+#[cfg(any(target_os = "linux", test))]
+fn portable_install_root(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let dir = exe.parent()?;
+    (dir.join("ligrol-mcp").is_file() && dir.join("libpdfium.so").is_file())
+        .then(|| dir.to_path_buf())
+}
+
 /// 更新フィード（GitHub Releases）。
 ///
 /// 配布物の追加は `docs/macos-update-handoff.md` を参照。
@@ -282,6 +292,15 @@ pub fn engine_config() -> EngineConfig {
     let config = config
         .bundle_version(BundleVersion::MustMatch)
         .code_signing(CodeSigning::MatchInstalled);
+    // Linux の tar.gz 配布はディレクトリごと更新する（MCP / PDFium も一緒に入れ替える）。
+    #[cfg(target_os = "linux")]
+    let config = match std::env::current_exe()
+        .ok()
+        .and_then(|exe| portable_install_root(&exe))
+    {
+        Some(root) => config.install_root(root),
+        None => config,
+    };
     match option_env!("LIGROL_UPDATE_MINISIGN_KEY").filter(|key| !key.trim().is_empty()) {
         Some(key) => config
             .verification(Verification::Strict)
@@ -748,5 +767,32 @@ mod tests {
                 "macOS のアセット選択はアーキテクチャで絞るべき: {patterns:?}"
             );
         }
+    }
+
+    /// Linux の tar.gz 配布（実行ファイルの隣に MCP / PDFium）だけをディレクトリ更新の
+    /// 対象にする。実行ファイルが単体で置かれている場合は `None`（ファイルだけ置換）。
+    #[test]
+    fn portable_install_root_requires_the_mcp_and_pdfium_siblings() {
+        let dir = temp_dir("portable-root");
+        let exe = dir.join("ligrol");
+        std::fs::write(&exe, b"").unwrap();
+
+        assert_eq!(portable_install_root(&exe), None, "MCP が無い");
+
+        std::fs::write(dir.join("ligrol-mcp"), b"").unwrap();
+        assert_eq!(
+            portable_install_root(&exe),
+            None,
+            "PDFium が無い（単体バイナリ扱い）"
+        );
+
+        std::fs::write(dir.join("libpdfium.so"), b"").unwrap();
+        assert_eq!(
+            portable_install_root(&exe),
+            Some(dir.clone()),
+            "配布ディレクトリなら親を install root にする"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
