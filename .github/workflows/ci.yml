@@ -80,6 +80,49 @@ jobs:
           cargo test -p nartik -p ligrol-core --locked
           cargo build -p ligrol -p ligrol-mcp --locked
 
+  # Linux はこれまで core クレートだけを検証していた（アプリの GUI 依存が多いため）。
+  # Ubuntu / Arch（Omarchy）向けの配布物を作る前提として、**アプリ本体がビルドできる**
+  # ことをここで固定する。22.04 を使い、古めの glibc でビルドして互換性を広く取る。
+  linux-build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          workspaces: .
+
+      - name: Install system deps (Linux app)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libvulkan-dev \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libssl-dev \
+            pkg-config
+
+      - name: Fetch PDFium (runtime library for PDF rendering)
+        run: bash scripts/fetch-pdfium.sh
+
+      - name: Build app (Linux)
+        run: cargo build -p ligrol -p ligrol-mcp --locked
+
   # 依存の既知脆弱性を継続的に確認する。例外（許容する勧告）は `.cargo/audit.toml` に
   # 「理由」と「見直し時期」つきで列挙し、**それ以外は失敗させる**。
   audit:
