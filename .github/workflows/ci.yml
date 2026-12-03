@@ -123,6 +123,29 @@ jobs:
       - name: Build app (Linux)
         run: cargo build -p ligrol -p ligrol-mcp --locked
 
+      # cfg(linux) のコードは Windows / macOS の clippy では検査できない。ここで
+      # アプリ本体とテストターゲットをまとめて lint する。
+      - name: Clippy (Linux app)
+        run: cargo clippy -p ligrol --all-targets --locked -- -D warnings
+
+      # アプリのテストは GUI を出さないテストプラットフォーム（gpui test-support）で走る。
+      - name: Test (Linux app)
+        run: cargo test -p ligrol --lib --locked
+
+      # 配布 tar.gz のレイアウトと実行時リンクを確認する（署名なしのスモーク）。
+      - name: Package smoke (Linux)
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version *= *"\(.*\)".*/\1/p' Cargo.toml | head -1)"
+          test -n "$version"
+          bash scripts/package-linux.sh "$version" target/debug x86_64
+          tar -tzf "ligrol-${version}-x86_64-linux.tar.gz" | grep -q '^ligrol/libpdfium.so$'
+          tar -tzf "ligrol-${version}-x86_64-linux.tar.gz" | grep -q '^ligrol/ligrol-mcp$'
+          if ldd target/debug/ligrol | grep -q 'not found'; then
+            ldd target/debug/ligrol
+            exit 1
+          fi
+
   # 依存の既知脆弱性を継続的に確認する。例外（許容する勧告）は `.cargo/audit.toml` に
   # 「理由」と「見直し時期」つきで列挙し、**それ以外は失敗させる**。
   audit:
