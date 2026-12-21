@@ -14,17 +14,14 @@ path = "src/main.rs"
 # `test-support`（gpui のテストハーネス）は **dev-dependencies 側だけ**で有効にする:
 # 本番ビルドで有効にすると gpui の `leak-detection` が入り、終了時に残っている
 # ハンドル（常駐タスクが持つ `WeakEntity` など）で `Exited with leaked handles` パニックする。
-# 0.8.1 は gpui-pre-macos 0.3.10 が stable Rust 1.97 で未安定の
-# `Result::map_or_default` を使っており macOS がビルドできない。上流修正まで 0.8.0 固定。
-gpui-kit = "=0.8.0"
-# WebView は gpui-kit と同じ gpui-pre を指す必要がある（別クレート名にすると
-# gpui が二重に入り、`Window` / `Entity` の型が食い違う）。0.8 系から
-# `gpui-wry` は `gpui-webview` に改名された。
-gpui-webview = "=0.8.0"
+gpui-kit = "=1.1.0"
+# WebView は gpui-kit と同じ公式 gpui を指す必要がある（別クレートだと
+# `Window` / `Entity` の型が食い違う）。gpui-webview 1.x は upstream wry を使用する。
+gpui-webview = "=1.1.0"
 ligrol-core = { path = "../core" }
 url = "2"
 sqlx = { version = "0.9", features = ["sqlite", "runtime-tokio"] }
-lb-wry = { version = "0.53.3", package = "lb-wry" }
+wry = "0.57.3"
 raw-window-handle = "0.6"
 anyhow = "1"
 log.workspace = true
@@ -53,8 +50,8 @@ usvg = { version = "0.49", default-features = false, features = [
     "memmap-fonts",
 ] }
  tiny-skia = "0.12"
-# 自動アップデートのエンジン + GPUI 連携。MSRV が 1.98 なので、ツールチェーンと
-# セットで固定する（`rust-toolchain.toml`）。使うのは更新 UI の実装時。
+# 自動アップデートのエンジン + GPUI 連携。公式 gpui 0.3.0 対応のため vendor/ の
+# ローカルパッチ版を使う（ルート Cargo.toml の [patch.crates-io] を参照）。
 gpui-updater-pre = "=0.4.4"
 
 [target.'cfg(windows)'.dependencies]
@@ -69,4 +66,4 @@ winres = "0.1"
 toml = "1"
 # テストは gpui のテストハーネス（`#[gpui_kit::test]` / `TestAppContext`）を使う。
 # 本番ビルドには入れない（`leak-detection` が終了時にパニックするため）。
-gpui-kit = { version = "=0.8.0", features = ["test-support"] }
+gpui-kit = { version = "=1.1.0", features = ["test-support"] }

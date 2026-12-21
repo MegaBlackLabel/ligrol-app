@@ -1895,7 +1895,7 @@ impl ChecklistView {
             .on_mouse_up_out(gpui_kit::MouseButton::Left, move |_, _window, cx| {
                 out_handle.update(cx, |this, cx| this.end_circle_map_pan(cx));
             })
-            .on_scroll_wheel(move |event, _window, cx| {
+            .on_scroll(move |event, _window, cx| {
                 let lines = match event.delta {
                     gpui_kit::ScrollDelta::Pixels(point) => f32::from(point.y) / 40.0,
                     gpui_kit::ScrollDelta::Lines(point) => point.y,
@@ -4559,7 +4559,7 @@ mod tests {
         );
 
         let before = view.read_with(cx, |v, _| v.circle_map_zoom);
-        visual.simulate_event(gpui_kit::ScrollWheelEvent {
+        visual.simulate_event(gpui_kit::ScrollEvent {
             position: start,
             delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, 3.0)),
             ..Default::default()
@@ -4742,7 +4742,7 @@ mod tests {
         };
 
         let first_target = target_zoom(before_zoom, 3.0);
-        visual.simulate_event(gpui_kit::ScrollWheelEvent {
+        visual.simulate_event(gpui_kit::ScrollEvent {
             position: mouse,
             delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, 3.0)),
             ..Default::default()
@@ -4767,7 +4767,7 @@ mod tests {
         assert_centered(zoom_done, pan_done, "マウス直下の地点が中央に来ていない");
 
         let second_target = target_zoom(zoom_done, 3.0);
-        visual.simulate_event(gpui_kit::ScrollWheelEvent {
+        visual.simulate_event(gpui_kit::ScrollEvent {
             position: mouse,
             delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, 3.0)),
             ..Default::default()
@@ -4783,7 +4783,7 @@ mod tests {
         assert_centered(zoom_done, pan_done, "2 回目の拡大で中央の地点がずれた");
 
         let third_target = target_zoom(zoom_done, -6.0);
-        visual.simulate_event(gpui_kit::ScrollWheelEvent {
+        visual.simulate_event(gpui_kit::ScrollEvent {
             position: mouse,
             delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, -6.0)),
             ..Default::default()

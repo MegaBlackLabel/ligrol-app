@@ -35,6 +35,8 @@ Bearer + Origin 検証へ移す（将来）。
 | MSI | `%LOCALAPPDATA%\Ligrol\ligrol-mcp.exe` |
 | ZIP（ポータブル） | 展開先の `ligrol-mcp.exe` |
 | macOS | `/Applications/Ligrol.app/Contents/Library/Helpers/ligrol-mcp.app/Contents/MacOS/ligrol-mcp` |
+| Linux（tar.gz + `install.sh`） | `~/.local/opt/ligrol/ligrol-mcp`（`~/.local/bin/ligrol-mcp` からも起動できる） |
+| Linux（pacman / PKGBUILD） | `/usr/lib/ligrol/ligrol-mcp`（`/usr/bin/ligrol-mcp` からも起動できる） |
 
 **MSIX 版で `C:\Program Files\WindowsApps\...` を直接指してはいけない。**
 パッケージ配下の exe は外部プロセスから起動できず `EPERM` / アクセス拒否になる。
@@ -56,6 +58,11 @@ Bearer + Origin 検証へ移す（将来）。
 署名の無い開発ビルドはこの entitlement を持たないため、MCP を動かすときだけ
 `LIGROL_AI_ALLOW_FILE_KEYCHAIN=1` を付けて旧 file-based keychain を読む
 （macOS の許可ダイアログが出る。開発専用）。
+
+**Linux の keyring**: Secret Service（`org.freedesktop.secrets`。GNOME Keyring など）を
+使う。アプリと `ligrol-mcp` は同じ OS ユーザーの Secret Service から DB 鍵と
+pack ルート鍵を読む（追加の共有グループ設定は不要）。Secret Service が動いていないと
+MCP は鍵を読めない。セットアップは [linux.md](linux.md) §3 を見る。
 
 開発時:
 

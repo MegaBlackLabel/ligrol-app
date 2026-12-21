@@ -1,0 +1,55 @@
+# Maintainer: MegaBlackLabel <https://github.com/MegaBlackLabel>
+# リリースワークフローが @VERSION@ / @SHA256@ を埋めて GitHub Release に添付する。
+# Omarchy / Arch では次のように入れる:
+#   makepkg -si
+pkgname=ligrol-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="電子書籍（同人誌）ビューアー"
+arch=('x86_64')
+url="https://github.com/MegaBlackLabel/ligrol-app"
+license=('MIT')
+depends=(
+  'webkit2gtk-4.1'
+  'gtk3'
+  'libsoup3'
+  'libxkbcommon'
+  'wayland'
+  'libx11'
+  'libxcb'
+  'fontconfig'
+  'freetype2'
+  'vulkan-icd-loader'
+  'xdg-utils'
+  'libsecret'
+  'gnome-keyring'
+)
+optdepends=(
+  'mesa-vulkan-drivers: Vulkan ドライバー（GPU ドライバーが提供する場合は不要）'
+  'xdg-desktop-portal-hyprland: Omarchy（Hyprland）のポータル'
+)
+provides=('ligrol')
+conflicts=('ligrol')
+source=("ligrol-${pkgver}-x86_64-linux.tar.gz::https://github.com/MegaBlackLabel/ligrol-app/releases/download/v${pkgver}/ligrol-${pkgver}-x86_64-linux.tar.gz")
+sha256sums=('@SHA256@')
+
+package() {
+  install -d "$pkgdir/usr/lib/ligrol" "$pkgdir/usr/bin" \
+    "$pkgdir/usr/share/applications" \
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps" \
+    "$pkgdir/usr/share/licenses/$pkgname"
+
+  cp -a "$srcdir/ligrol/." "$pkgdir/usr/lib/ligrol/"
+  ln -s /usr/lib/ligrol/ligrol "$pkgdir/usr/bin/ligrol"
+  ln -s /usr/lib/ligrol/ligrol-mcp "$pkgdir/usr/bin/ligrol-mcp"
+
+  install -m644 "$srcdir/ligrol/ligrol.png" \
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/ligrol.png"
+  install -m644 "$srcdir/ligrol/com.megablacklabel.ligrol.desktop" \
+    "$pkgdir/usr/share/applications/com.megablacklabel.ligrol.desktop"
+
+  install -m644 "$srcdir/ligrol/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -m644 "$srcdir/ligrol/lucide-LICENSE.txt" "$pkgdir/usr/share/licenses/$pkgname/"
+  install -m644 "$srcdir/ligrol/pdfium-LICENSE.txt" "$pkgdir/usr/share/licenses/$pkgname/"
+  install -m644 "$srcdir/ligrol/AI_GUIDE.md" "$pkgdir/usr/lib/ligrol/AI_GUIDE.md"
+}

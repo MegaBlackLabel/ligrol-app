@@ -509,6 +509,83 @@ mod tests {
         );
     }
 
+    /// ルートワークスペースのメンバー (name, version) 一式。
+    ///
+    /// `version.workspace = true` のメンバーはルートの `[workspace.package] version` で
+    /// 解決する。path 依存（vendor/ 等）はメンバーではないためここに含まれず、一覧の対象になる。
+    fn workspace_member_keys() -> std::collections::BTreeSet<(String, String)> {
+        #[derive(serde::Deserialize)]
+        struct RootManifest {
+            workspace: RootWorkspace,
+        }
+        #[derive(serde::Deserialize)]
+        struct RootWorkspace {
+            #[serde(default)]
+            members: Vec<String>,
+            #[serde(default)]
+            package: RootPackage,
+        }
+        #[derive(serde::Deserialize, Default)]
+        struct RootPackage {
+            #[serde(default)]
+            version: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct MemberManifest {
+            package: MemberPackage,
+        }
+        #[derive(serde::Deserialize)]
+        struct MemberPackage {
+            name: String,
+            #[serde(default)]
+            version: Option<VersionField>,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum VersionField {
+            Concrete(String),
+            Inherited {
+                #[serde(default, rename = "workspace")]
+                _workspace: bool,
+            },
+        }
+
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root_toml: RootManifest = toml::from_str(
+            &std::fs::read_to_string(root.join("Cargo.toml"))
+                .expect("ルート Cargo.toml を読めない"),
+        )
+        .expect("ルート Cargo.toml を解釈できない");
+        let workspace_version = root_toml.workspace.package.version;
+        let mut keys = std::collections::BTreeSet::new();
+        for member in &root_toml.workspace.members {
+            // `crates/*` のようなワイルドカードは 1 階層だけ展開する
+            let dirs: Vec<std::path::PathBuf> = if let Some(parent) = member.strip_suffix("/*") {
+                match std::fs::read_dir(root.join(parent)) {
+                    Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
+                    Err(_) => continue,
+                }
+            } else {
+                vec![root.join(member)]
+            };
+            for dir in dirs {
+                let manifest: MemberManifest = toml::from_str(
+                    &std::fs::read_to_string(dir.join("Cargo.toml"))
+                        .expect("メンバーの Cargo.toml を読めない"),
+                )
+                .expect("メンバーの Cargo.toml を解釈できない");
+                let version = match manifest.package.version {
+                    Some(VersionField::Concrete(v)) => v,
+                    _ => workspace_version
+                        .clone()
+                        .expect("[workspace.package] version が無い"),
+                };
+                keys.insert((manifest.package.name, version));
+            }
+        }
+        keys
+    }
+
     /// 同梱した一覧が `Cargo.lock` と食い違っていないこと。
     ///
     /// 一覧は生成物なので、依存を足したのに `mise run licenses` を忘れると**古い一覧のまま
@@ -527,16 +604,19 @@ mod tests {
         struct Locked {
             name: String,
             version: String,
-            #[serde(default)]
-            source: Option<String>,
         }
 
         let lock: Lockfile = toml::from_str(LOCK).expect("Cargo.lock を解釈できない");
-        // ソースの無いパッケージ = このワークスペース自身のクレート（アプリ本体として別に出す）
+        // 一覧から外すのはこのワークスペース自身のクレートだけ（アプリ本体は別に出す）。
+        // `source` の有無では path 依存（vendor/ 等）と区別できないため、
+        // ワークスペースメンバーを除外して比較する。
+        let workspace_keys = workspace_member_keys();
         let expected: std::collections::BTreeSet<(String, String)> = lock
             .package
             .into_iter()
-            .filter(|package| package.source.is_some())
+            .filter(|package| {
+                !workspace_keys.contains(&(package.name.clone(), package.version.clone()))
+            })
             .map(|package| (package.name, package.version))
             .collect();
         let listed: std::collections::BTreeSet<(String, String)> = CATALOG

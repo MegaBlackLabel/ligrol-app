@@ -95,17 +95,17 @@
 
 | crate | 勧告 | 種別 | 配布物（Win / macOS） | 由来 | 判断 |
 |---|---|---|---|---|---|
-| `ttf-parser` 0.24.1 / 0.25.1 | RUSTSEC-2026-0192 | 未保守 | **入る** | `usvg` / `resvg`（SVG のラスタライズ。gpui-component のアイコン描画） | 修正版なし。上流の更新待ち |
-| `rustybuzz` 0.18.0 / 0.20.1 | RUSTSEC-2026-0206 | 未保守 | **入る** | 同上 | 同上 |
-| `bincode` 2.0.1 | RUSTSEC-2025-0141 | 未保守 | **入る** | `lindera`（形態素解析の辞書読み込み。`crates/core/src/tags.rs`） | 修正版なし。`lindera` の更新待ち |
-| `instant` 0.1.13 | RUSTSEC-2024-0384 | 未保守 | **入る** | `gpui-base` / `notify-types` | 上流待ち（後継は `web-time`） |
+| `ttf-parser` 0.25.1 | RUSTSEC-2026-0192 | 未保守 | **入る** | `usvg` / `resvg`（SVG のラスタライズ。gpui-component のアイコン描画） | 修正版なし。上流の更新待ち |
+| `rustybuzz` 0.18.0 / 0.20.1 | RUSTSEC-2026-0206 | 未保守 | 消滅 | 同上 | gpui-kit 1.1.0 更新で依存グラフから消えた（2026-12） |
+| `bincode` 2.0.1 | RUSTSEC-2025-0141 | 未保守 | 消滅 | `lindera`（形態素解析の辞書読み込み。`crates/core/src/tags.rs`） | gpui-kit 1.1.0 更新時の再解決で依存グラフから消えた（2026-12） |
+| `instant` 0.1.13 | RUSTSEC-2024-0384 | 未保守 | 消滅 | `gpui-base` / `notify-types` | gpui-kit 1.0 が `web-time` へ置換済み（2026-12 更新で確認） |
 | `paste` 1.0.15 | RUSTSEC-2024-0436 | 未保守 | ビルド時のみ（proc-macro） | `gpui-component` / `pulp` | 上流待ち（後継は `pastey`） |
-| `encoding` 0.2.33 | RUSTSEC-2021-0153 | 未保守 | ビルド時のみ | `lindera-dictionary` の `[build-dependencies]` | 上流待ち |
-| `glib` 0.18.5 | RUSTSEC-2024-0429 | unsound | **入らない** | `gtk` ← `lb-wry`（Linux の WebView のみ） | 配布対象外なので許容 |
+| `encoding` 0.2.33 | RUSTSEC-2021-0153 | 未保守 | 消滅 | `lindera-dictionary` の `[build-dependencies]` | gpui-kit 1.1.0 更新時の再解決で依存グラフから消えた（2026-12） |
+| `glib` 0.18.5 | RUSTSEC-2024-0429 | unsound | Linux のみ入る | `gtk` ← `wry` / `gpui-webview`（Linux の WebView のみ） | Linux 配布物には入る（Win/macOS には入らない）。`gtk` 0.18 系は `webkit2gtk` / `wry` のピンに縛られ単独では更新できないため、修正は上流 `wry` の追随待ちとして受容する |
 | `proc-macro-error` 1.0.4 | RUSTSEC-2024-0370 | 未保守 | **入らない** | `glib-macros` ← `glib`（同上） | 同上 |
-| `rand` 0.7.3 | RUSTSEC-2026-0097 | unsound | **入らない** | `phf_codegen` ← `selectors` ← `kuchikiki` ← `lb-wry` | 同上 |
-| `fxhash` 0.2.1 | RUSTSEC-2025-0057 | 未保守 | **入らない** | 同上 | 同上 |
-| `rustls-pemfile` 2.2.0 | RUSTSEC-2025-0134 | 未保守 | **入らない** | `gpui-pre-reqwest` ← `gpui-kit-assets` | 同上 |
+| `rand` 0.7.3 | RUSTSEC-2026-0097 | unsound | 消滅 | `phf_codegen` ← `selectors` ← `kuchikiki` ← `lb-wry`（旧経路） | upstream `wry` 移行で依存グラフから消えた（2026-12） |
+| `fxhash` 0.2.1 | RUSTSEC-2025-0057 | 未保守 | 消滅 | 同上（旧経路） | 同上 |
+| `rustls-pemfile` 2.2.0 | RUSTSEC-2025-0134 | 未保守 | 消滅 | `gpui-pre-reqwest` ← `gpui-kit-assets`（旧経路） | gpui-kit 1.1.0 更新で依存グラフから消えた（2026-12） |
 
 「入らない」は**配布ターゲットの依存グラフに現れない**という実測（`cargo tree -i … --target … -e all`
 が空）。「入る」ものは上流（gpui / lindera / resvg 系）が置換・更新するまで解消できない。

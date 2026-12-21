@@ -16,7 +16,7 @@ DRM で保護された作品は**このアプリでは開けない**ため、各
 
 ## ダウンロードとインストール
 
-[Releases](https://github.com/MegaBlackLabel/ligrol-app/releases) からお使いの OS の zip をダウンロードして、展開して起動してください（インストーラーはありません）。
+[Releases](https://github.com/MegaBlackLabel/ligrol-app/releases) からお使いの OS のアーカイブをダウンロードして、展開して起動してください（インストーラーはありません）。
 
 ファイル名の `x.y.z` はバージョンです（例: `ligrol-0.2.4-aarch64-macos.zip`）。
 
@@ -25,6 +25,7 @@ DRM で保護された作品は**このアプリでは開けない**ため、各
 | Windows (x64) | `ligrol-x.y.z-x86_64-windows.zip` |
 | macOS (Apple Silicon) | `ligrol-x.y.z-aarch64-macos.zip` |
 | macOS (Intel) | `ligrol-x.y.z-x86_64-macos.zip` |
+| Linux (x64) | `ligrol-x.y.z-x86_64-linux.tar.gz` |
 
 - **Windows**: 展開したフォルダに `pdfium.dll`（PDF 表示用）が入っています。**exe と同じフォルダに置いたまま**使ってください。初回起動時に SmartScreen の警告が出たら「詳細情報」→「実行」で進めます。
 
@@ -32,6 +33,18 @@ DRM で保護された作品は**このアプリでは開けない**ため、各
 
 > [!NOTE]
 > **これから配布する版は Apple の公証（Notarization）済みです。** `Ligrol.app` を Applications に移してダブルクリックすれば、そのまま起動できます。
+
+### Linux での起動
+
+```sh
+tar -xzf ligrol-x.y.z-x86_64-linux.tar.gz
+cd ligrol
+./install.sh   # ~/.local/opt/ligrol に入れて ~/.local/bin/ligrol を作る
+```
+
+- **Ubuntu 22.04 / 24.04** と **Arch Linux / Omarchy**（Wayland・Hyprland）を対象にしています。WebKitGTK 4.1（ログイン画面）・GTK3・Vulkan などのシステムライブラリが必要です。
+- 実行時依存の一覧、Omarchy 向けの `PKGBUILD`（pacman 管理）、トラブルシューティングは [docs/linux.md](docs/linux.md) を見てください。
+- `install.sh` を使わず、展開したディレクトリの `ligrol` を直接実行しても動きます（`libpdfium.so` は実行ファイルと同じ場所に置いたままにしてください）。
 
 ## 使い方
 

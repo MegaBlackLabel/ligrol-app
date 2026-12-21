@@ -93,9 +93,9 @@
 
 | 依存 | 用途 | コメントに残っている意図 |
 |---|---|---|
-| `gpui-kit`（crates.io 0.8.0 固定） | UI コンポーネント（Button/Dialog/Popover/Notification/Radio/Icon/Carousel 等） | Carousel は 0.6.2 でリリース済みのため git rev 固定をやめた。0.8.1 は `gpui-pre-macos 0.3.10` が当時の stable（Rust 1.97）で未安定 API を使うため macOS をビルドできなかった。ツールチェーンは自動アップデート（`gpui-updater-pre`）の MSRV に合わせて 1.98.1 へ上げたので、0.8.1 / 0.9.x への更新は macOS での検証待ち（`docs/macos-update-handoff.md`）。それまでは 0.8.0 固定（`crates/app/Cargo.toml`） |
-| `gpui-updater-pre`（crates.io 0.4.4 固定） | 自動アップデート（GitHub Releases / 署名検証 / インストール） | MSRV 1.98 のためツールチェーンは 1.98.1。配布物の dmg / MSI は未整備（`docs/macos-update-handoff.md`） |
-| `gpui-webview` / `lb-wry` | ログイン用 WebView | |
+| `gpui-kit`（crates.io 1.1.0 固定） | UI コンポーネント（Button/Dialog/Popover/Notification/Radio/Icon/Carousel 等） | 1.0 で既定バックエンドが公式 `gpui =0.3.0` になった（`gpui-pre` スナップショットは廃止）。旧 0.8.0 固定は `gpui-pre-macos` の未安定 API 問題によるものだったが、公式 gpui では解消する。ツールチェーンは `gpui-macros 0.3.0` が使う `trim_prefix_suffix`（Rust 1.100 で安定化）に合わせ 1.100.1（`crates/app/Cargo.toml` / `rust-toolchain.toml` / `.mise.toml`） |
+| `gpui-updater-pre`（0.4.4 + ローカルパッチ） | 自動アップデート（GitHub Releases / 署名検証 / インストール） | `vendor/gpui-updater-pre/` に adapter の gpui 依存だけ公式 `gpui 0.3.0` に差し替えたコピーを置き、`[patch.crates-io]` で適用する。上流対応版（AprilNEA/gpui-updater#18）がリリースされたら外す。配布物の dmg / MSI は未整備（`docs/macos-update-handoff.md`） |
+| `gpui-webview` / `wry` | ログイン用 WebView | gpui-webview 1.x は upstream `wry`（0.57 系）を使用する。旧 `lb-wry` フォーク（0.53.3）は `webkit2gtk` のピンが競合するため廃止した（gpui-kit 1.1.0 更新時） |
 | `sqlx`（sqlite, runtime-tokio, migrate） | DB | |
 | `image` / `webp` / `libwebp-sys`（sse41） | WebP エンコード/デコード | `sse41` は xwin クロスビルド対策 |
 | `resvg` / `usvg` / `tiny-skia` | SVG（プレースホルダ表紙）のラスタライズ | `image` クレートは SVG を復号できないため |
