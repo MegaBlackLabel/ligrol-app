@@ -449,7 +449,6 @@ mise run build
 
 - OCR はモデル配置が必須（同梱・ダウンロード UI は未実装）
 - loopback HTTP ブリッジ未実装（DB + `ai_jobs` で代替）
-- 付箋 / タグの書き込みツール未実装
 - `document_text.content_id` は PDF/EPUB の単一コンテンツのみ。ZIP の複数コンテンツは未対応
 - EPUB の固定レイアウト / 画像だけの本は本文抽出できない
 - 本文検索は対象 1〜5 冊（`book_ids` 省略時は最大 50 冊）のメモリ内走査（opaque cursor でページング）。全体 FTS は未実装
