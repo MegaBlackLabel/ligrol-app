@@ -68,10 +68,11 @@ pub const KEYCHAIN_GROUP: &str = "98246DV5S4.com.megablacklabel.ligrol.shared";
 
 /// MCP が読むスロットか（data protection keychain に置く対象）。
 ///
-/// MCP が必要とするのは DB 鍵（`owner_sub` と本文の復号）と pack ルート鍵
-/// （表紙の復号）だけ。セッション鍵などアプリ専用のものは file-based keyring に残す。
+/// MCP が必要とするのは DB 鍵（`owner_sub` と本文の復号）、所有者判定用の
+/// Google プロフィール（`google-profile`）、pack ルート鍵（表紙の復号）。
+/// セッション鍵などアプリ専用のものは file-based keyring に残す。
 pub fn is_shared_slot(user: &str) -> bool {
-    user == USER_DB_KEY || user.starts_with(PACK_ROOT_KEY_PREFIX)
+    user == USER_DB_KEY || user == USER_GOOGLE_PROFILE || user.starts_with(PACK_ROOT_KEY_PREFIX)
 }
 
 /// 共有スロットの保存先（macOS の data protection keychain）。テストで差し替える。
@@ -506,14 +507,14 @@ mod tests {
         assert!(pack_root_key_user(owner_a).starts_with("ligrol.pack-root-key:"));
     }
 
-    /// 共有キーチェーンを使うのは、MCP が読む 2 種類のスロットだけ。
+    /// 共有キーチェーンを使うのは、MCP が読む 3 種類のスロットだけ。
     #[test]
     fn shared_slots_are_only_the_ones_the_ai_process_reads() {
         assert!(is_shared_slot(USER_DB_KEY));
+        assert!(is_shared_slot(USER_GOOGLE_PROFILE));
         assert!(is_shared_slot(&pack_root_key_user("owner-1")));
         assert!(!is_shared_slot(USER_SESSION_KEY));
         assert!(!is_shared_slot(USER_GOOGLE));
-        assert!(!is_shared_slot(USER_GOOGLE_PROFILE));
         assert!(!is_shared_slot(USER_BOOTH));
         assert!(!is_shared_slot(USER_TECHBOOKFEST));
     }
@@ -573,6 +574,24 @@ mod tests {
         let store = SecretStore::for_test(Some(fake.clone()), false);
 
         assert_eq!(store.load(USER_DB_KEY).unwrap(), None);
+        assert_eq!(*fake.loads.lock().unwrap(), 1);
+    }
+
+    /// AI 用（MCP）は所有者判定に使う google-profile も共有キーチェーンから読み、
+    /// 旧 file-based keychain にフォールバックしない（プロンプトを出さない）。
+    #[test]
+    fn ai_mode_reads_google_profile_from_shared_keychain() {
+        let fake = std::sync::Arc::new(FakeShared::default());
+        fake.values.lock().unwrap().insert(
+            USER_GOOGLE_PROFILE.to_string(),
+            r#"{"sub":"owner-sub"}"#.to_string(),
+        );
+        let store = SecretStore::for_test(Some(fake.clone()), false);
+
+        assert_eq!(
+            store.load(USER_GOOGLE_PROFILE).unwrap().as_deref(),
+            Some(r#"{"sub":"owner-sub"}"#)
+        );
         assert_eq!(*fake.loads.lock().unwrap(), 1);
     }
 }

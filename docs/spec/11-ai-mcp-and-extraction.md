@@ -160,11 +160,14 @@ Windows の MSIX（Store / サイドロード）は `WindowsApps` 直下の exe 
 - ログイン中: `books.owner_sub` を復号して一致する本だけ
 - 未ログイン: `owner_sub IS NULL` の本だけ
 - 鍵が無いのに sub がある: **fail-closed**（`owner_unknown`）
+- AI の本文・付箋経路は既存の DB 鍵を読み取り専用で使う（`try_db_key`）。鍵が無いときに
+  新規生成・保存や旧 file-based keychain へのフォールバックをせず、`owner_unknown` で
+  fail-closed にする（MCP は秘密を書き込まない）
 - `is_hidden` の本は検索・詳細・本文・表紙から除外
 - スコープ OFF のツールは `tools/list` に出さない
-- macOS の DB 鍵と pack ルート鍵は **data protection keychain** の共有グループ
-  （`98246DV5S4.com.megablacklabel.ligrol.shared`）に置く。`ligrol-mcp` は
-  app-like bundle として同じ entitlements / provisioning profile を持ち、
+- macOS の DB 鍵・所有者判定用の Google プロフィール（`google-profile`）・pack ルート鍵は
+  **data protection keychain** の共有グループ（`98246DV5S4.com.megablacklabel.ligrol.shared`）
+  に置く。`ligrol-mcp` は app-like bundle として同じ entitlements / provisioning profile を持ち、
   プロンプト無しで読む（file-based keychain の ACL は実行ファイル単位で別扱いになるため）
 - 初回起動時に旧 file-based keychain から共有グループへ移行する。MCP は旧 keychain を
   読まない（読むと許可プロンプトが出るため fail-closed）
@@ -446,7 +449,6 @@ mise run build
 
 - OCR はモデル配置が必須（同梱・ダウンロード UI は未実装）
 - loopback HTTP ブリッジ未実装（DB + `ai_jobs` で代替）
-- 付箋 / タグの書き込みツール未実装
 - `document_text.content_id` は PDF/EPUB の単一コンテンツのみ。ZIP の複数コンテンツは未対応
 - EPUB の固定レイアウト / 画像だけの本は本文抽出できない
 - 本文検索は対象 1〜5 冊（`book_ids` 省略時は最大 50 冊）のメモリ内走査（opaque cursor でページング）。全体 FTS は未実装

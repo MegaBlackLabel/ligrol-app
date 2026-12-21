@@ -219,3 +219,13 @@ CI（macos-latest）では拾いにくい実機依存を確認した記録。検
   `release.yml` の profile 埋め込み
 
 **P2 は解消**。旧 file-based keychain の「常に許可」はもう不要（0.3.13 は参照しない）。
+
+### 追記: `google-profile` の共有漏れ（2026-12-21）
+
+v0.3.13 の共有グループは DB 鍵と pack ルート鍵だけで、所有者判定に使う
+`google-profile` は旧 file-based keychain に残っていた。実機の `google-profile` の ACL には
+`ligrol-mcp.app` のエントリが既に存在していたためプロンプトが出ず見逃されていた
+（誰がいつ追加したかは未確認）が、クリーンな環境では MCP が所有者を取得できず
+`signed_out` になるか、許可プロンプトが出る。
+`google-profile` も共有スロットに追加し、初回起動時に旧 keychain から移行するよう修正した
+（`crates/core/src/secrets.rs` の `is_shared_slot`）。

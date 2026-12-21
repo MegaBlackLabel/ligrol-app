@@ -13,6 +13,8 @@ use ligrol_core::secrets::SecretStore;
 
 fn pool() -> SqlitePool {
     SecretStore::use_memory_backend();
+    // AI の読み取り経路は鍵を生成しないため、テスト用の DB 鍵を先に用意する。
+    let _ = SecretStore::new().db_key().expect("test DB key");
     ligrol_core::db::test_pool()
 }
 

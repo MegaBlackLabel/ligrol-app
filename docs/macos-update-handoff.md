@@ -160,6 +160,8 @@ macOS では「インストール済み `.app` が署名済みのとき、更新
 
 - entitlements: `packaging/macos/Ligrol.entitlements` / `ligrol-mcp.entitlements`
   - 共有グループ `98246DV5S4.com.megablacklabel.ligrol.shared`
+  - 共有するスロット: DB 鍵（`ligrol.db-key`）、所有者判定用の Google プロフィール
+    （`google-profile`）、pack ルート鍵（`ligrol.pack-root-key:<owner_id>`）
   - Developer ID の profile は `98246DV5S4.*` をワイルドカードで許可する（portal 側の
     capability 設定は不要。Keychain Sharing は Developer サイトに存在しない）
 - profile: `MACOS_APP_PROVISION` / `MACOS_MCP_PROVISION`（base64）を CI secret に置く。

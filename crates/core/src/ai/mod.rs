@@ -104,7 +104,7 @@ impl AiScopes {
 }
 
 /// AI 読み取りの文脈。所有者とスコープを固定する。
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AiContext {
     /// 現在の Google sub。`None` = 未ログイン（未所属の本だけ）。
     pub owner_sub: Option<String>,
@@ -113,6 +113,20 @@ pub struct AiContext {
     pub scopes: AiScopes,
     /// 表紙 fallback（pack 内 thumbnail.webp）用。MCP が設定する。
     pub data_dir: Option<std::path::PathBuf>,
+    /// 秘密の読み出し元。MCP 起動時に選んだ共有 / 開発用のストアを
+    /// すべての AI 読み取り経路で共有する。
+    pub(crate) secrets: SecretStore,
+}
+
+impl std::fmt::Debug for AiContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiContext")
+            .field("owner_sub", &self.owner_sub)
+            .field("owner_key", &self.owner_key.is_some())
+            .field("scopes", &self.scopes)
+            .field("data_dir", &self.data_dir)
+            .finish()
+    }
 }
 
 impl AiContext {
@@ -126,6 +140,7 @@ impl AiContext {
             owner_key,
             scopes,
             data_dir: None,
+            secrets: secrets.clone(),
         }
     }
 
@@ -136,6 +151,7 @@ impl AiContext {
             owner_key: None,
             scopes,
             data_dir: None,
+            secrets: SecretStore::new_ai(),
         }
     }
 
@@ -631,4 +647,90 @@ pub fn status(pool: &SqlitePool, ctx: &AiContext) -> Result<Status, AiError> {
         jobs_pending: pending,
         audit_recent: crate::db::ai_jobs::recent_audit(pool, &ctx.owner_id(), 20)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secrets::{SecretError, SharedKeychain, USER_DB_KEY, USER_GOOGLE_PROFILE};
+    use base64::Engine as _;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct SpyShared {
+        values: HashMap<String, String>,
+        loads: Mutex<usize>,
+        saves: Mutex<usize>,
+    }
+
+    impl SharedKeychain for SpyShared {
+        fn load(&self, user: &str) -> Result<Option<String>, SecretError> {
+            *self.loads.lock().unwrap() += 1;
+            Ok(self.values.get(user).cloned())
+        }
+
+        fn save(&self, _user: &str, _secret: &str) -> Result<(), SecretError> {
+            *self.saves.lock().unwrap() += 1;
+            Ok(())
+        }
+
+        fn delete(&self, _user: &str) -> Result<(), SecretError> {
+            Ok(())
+        }
+    }
+
+    /// AI の文脈は起動時に選んだ秘密ストアを保持し、読み取り経路で同じストアを使う。
+    /// MCP は秘密を書き込まない（読み取り専用）。
+    #[test]
+    fn ai_context_uses_passed_store_without_writing_secrets() {
+        let spy = Arc::new(SpyShared {
+            values: HashMap::from([
+                (
+                    USER_GOOGLE_PROFILE.to_string(),
+                    r#"{"sub":"owner-sub","email":"a@example.com","name":"Owner","picture":null}"#
+                        .to_string(),
+                ),
+                (
+                    USER_DB_KEY.to_string(),
+                    base64::engine::general_purpose::STANDARD.encode([7u8; 32]),
+                ),
+            ]),
+            ..Default::default()
+        });
+        let store = SecretStore::for_test(Some(spy.clone()), false);
+        let ctx = AiContext::from_secrets(&store, AiScopes::default());
+
+        assert_eq!(ctx.owner_sub.as_deref(), Some("owner-sub"));
+        assert_eq!(ctx.owner_key, Some([7u8; 32]));
+        assert_eq!(
+            key_for_read(&ctx.secrets),
+            Some([7u8; 32]),
+            "AI の文脈に渡した共有ストアの鍵を使うこと"
+        );
+        assert_eq!(*spy.loads.lock().unwrap(), 2);
+        assert_eq!(*spy.saves.lock().unwrap(), 0, "MCP は秘密を書き込まない");
+    }
+
+    /// AI の付箋経路は DB 鍵が無いときに鍵を生成・保存せず、fail-closed で失敗する。
+    #[test]
+    fn ai_notes_do_not_generate_db_key_when_missing() {
+        SecretStore::use_memory_backend();
+        let spy = Arc::new(SpyShared::default());
+        let store = SecretStore::for_test(Some(spy.clone()), false);
+        let ctx = AiContext::from_secrets(&store, AiScopes::all_for_tests());
+        let pool = crate::db::test_pool();
+
+        let list_err = notes::list_notes(&pool, &ctx, None, None).unwrap_err();
+        assert!(
+            matches!(list_err, AiError::OwnerUnknown),
+            "DB 鍵が無いとき list_notes は owner_unknown で失敗すること: {list_err:?}"
+        );
+        let add_err = notes::add_note(&pool, &ctx, "missing-book", "", 1, "memo", None).unwrap_err();
+        assert!(
+            matches!(add_err, AiError::OwnerUnknown),
+            "DB 鍵が無いとき add_note は鍵を生成せず owner_unknown で失敗すること: {add_err:?}"
+        );
+        assert_eq!(*spy.saves.lock().unwrap(), 0, "MCP は秘密を書き込まない");
+    }
 }

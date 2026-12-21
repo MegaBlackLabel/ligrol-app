@@ -1,6 +1,6 @@
 //! 付箋の読み取り。メモは既存の `db::notes` が復号する。
 
-use crate::ai::{AiContext, AiError, NoteView};
+use crate::ai::{AiContext, AiError, NoteView, key_for_read};
 use crate::db::{SqlitePool, books, notes};
 
 pub fn list_notes(
@@ -10,8 +10,9 @@ pub fn list_notes(
     page: Option<i64>,
 ) -> Result<Vec<NoteView>, AiError> {
     ctx.require_notes()?;
+    let key = key_for_read(&ctx.secrets).ok_or(AiError::OwnerUnknown)?;
     let visible = ctx.visible_book_ids(pool)?;
-    let all = notes::list_newest_first(pool)?;
+    let all = notes::list_newest_first_with_key(pool, &key)?;
     let mut out = Vec::new();
     for note in all {
         if !visible.contains(&note.book_id) {
@@ -63,6 +64,7 @@ pub fn add_note(
     if memo.chars().count() > 10_000 {
         return Err(AiError::Invalid("memo is too long".to_string()));
     }
+    let key = key_for_read(&ctx.secrets).ok_or(AiError::OwnerUnknown)?;
     let visible = ctx.visible_book_ids(pool)?;
     if !visible.contains(book_id) {
         return Err(AiError::NotFound);
@@ -71,7 +73,7 @@ pub fn add_note(
     if book.is_hidden != 0 {
         return Err(AiError::NotFound);
     }
-    let current = notes::get_for_page(pool, book_id, content_id, page)?;
+    let current = notes::get_for_page_with_key(pool, book_id, content_id, page, &key)?;
     if let Some(expected) = expected_updated_at {
         match &current {
             Some(current) if current.updated_at == expected => {}
@@ -79,7 +81,7 @@ pub fn add_note(
         }
     }
     let id = format!("note-{book_id}-{content_id}-{page}");
-    notes::upsert(
+    notes::upsert_with_key(
         pool,
         &notes::PageNoteInput {
             id: &id,
@@ -89,8 +91,10 @@ pub fn add_note(
             memo,
             spread_side: None,
         },
+        &key,
     )?;
-    let note = notes::get_for_page(pool, book_id, content_id, page)?.ok_or(AiError::NotFound)?;
+    let note = notes::get_for_page_with_key(pool, book_id, content_id, page, &key)?
+        .ok_or(AiError::NotFound)?;
     Ok(NoteView {
         book_id: note.book_id,
         book_title: book.title,
@@ -113,18 +117,21 @@ pub fn remove_note(
     expected_updated_at: Option<&str>,
 ) -> Result<NoteView, AiError> {
     ctx.require_write_notes()?;
+    let key = key_for_read(&ctx.secrets).ok_or(AiError::OwnerUnknown)?;
     let visible = ctx.visible_book_ids(pool)?;
     if !visible.contains(book_id) {
         return Err(AiError::NotFound);
     }
-    let current = notes::get_for_page(pool, book_id, content_id, page)?.ok_or(AiError::NotFound)?;
+    let current = notes::get_for_page_with_key(pool, book_id, content_id, page, &key)?
+        .ok_or(AiError::NotFound)?;
     if let Some(expected) = expected_updated_at
         && current.updated_at != expected
     {
         return Err(AiError::Conflict);
     }
     notes::set_active(pool, book_id, content_id, page, false)?;
-    let note = notes::get_for_page(pool, book_id, content_id, page)?.ok_or(AiError::NotFound)?;
+    let note = notes::get_for_page_with_key(pool, book_id, content_id, page, &key)?
+        .ok_or(AiError::NotFound)?;
     let title = books::get(pool, book_id)?
         .map(|book| book.title)
         .unwrap_or_default();

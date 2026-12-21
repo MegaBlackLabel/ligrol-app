@@ -68,10 +68,7 @@ pub fn cover_image(
     // pack 内の `thumbnail.webp` から読む（PRK が keyring にある場合だけ）。
     if let Some(data_dir) = ctx.data_dir.as_deref()
         && let Some(owner_id) = ctx.owner_sub.as_deref().map(nartik::derive_owner_id)
-        && let Some(encoded) = crate::secrets::SecretStore::new()
-            .load_pack_root_key(&owner_id)
-            .ok()
-            .flatten()
+        && let Some(encoded) = ctx.secrets.load_pack_root_key(&owner_id).ok().flatten()
         && let Some(root) = nartik::PackRootKey::from_base64(&encoded)
     {
         let pack_id = book.pack_id.as_deref().unwrap_or(&book.id);
