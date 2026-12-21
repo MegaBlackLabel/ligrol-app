@@ -11,13 +11,13 @@
 //! 生成の材料は `Cargo.lock` と、ローカルの cargo キャッシュに展開されたクレートの
 //! `Cargo.toml` / 同梱ライセンスファイル。全てのクレートが見つからない場合は
 //! **書き換えずに失敗する**（不完全な一覧をコミットしないため）。
-//! `cargo metadata --format-version 1 > /dev/null` を一度実行すると
-//! 全プラットフォームぶんのソースが展開される。
+//! ワークスペースメンバー判定と path 依存の実体パスは `cargo metadata` から取る。
+//! registry / git 依存のソースは `cargo fetch` 等でローカルキャッシュに展開しておくこと。
 //!
 //! 一覧が `Cargo.lock` と食い違っていないかは `src/views/licenses.rs` のテスト
 //! `licenses_json_matches_cargo_lock` が CI で見張る。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,9 +49,26 @@ struct Lockfile {
 struct Locked {
     name: String,
     version: String,
-    /// 無い場合はこのワークスペース自身のクレート（アプリ本体として別に出す）。
+    /// 無い場合はワークスペースメンバーか path 依存（vendor/ 等）。区別は metadata で行う。
     #[serde(default)]
     source: Option<String>,
+}
+
+/// `cargo metadata --format-version 1` のうち使う項目だけ。
+#[derive(Deserialize)]
+struct Metadata {
+    packages: Vec<MetadataPackage>,
+    workspace_members: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct MetadataPackage {
+    id: String,
+    name: String,
+    version: String,
+    #[serde(default)]
+    source: Option<String>,
+    manifest_path: String,
 }
 
 /// クレートの `Cargo.toml`（使う項目だけ）。
@@ -128,6 +145,10 @@ fn main() {
     let lock: Lockfile = toml::from_str(&raw)
         .unwrap_or_else(|e| panic!("{} を解釈できない: {e}", lock_path.display()));
 
+    // ワークスペースメンバーと path 依存（vendor/ 等のローカルパッチ）はどちらも
+    // `source` が無いため、ロックだけでは区別できない。metadata から取る。
+    let (workspace_keys, path_dirs) = metadata_member_and_path_dirs(&root);
+
     let home = CargoHome::discover();
     let mut texts: Vec<String> = Vec::new();
     let mut text_ids: HashMap<String, usize> = HashMap::new();
@@ -135,12 +156,17 @@ fn main() {
     let mut missing: Vec<String> = Vec::new();
 
     for locked in &lock.package {
-        // ソースの無いパッケージはこのワークスペース自身（アプリ本体は `licenses.rs` が
-        // リポジトリの LICENSE から別に出す）なので、第三者ソフトウェアだけを集める。
-        let Some(source) = locked.source.as_deref() else {
+        // ワークスペース自身（アプリ本体は `licenses.rs` がリポジトリの LICENSE から
+        // 別に出す）は一覧から外す。path 依存（vendor/ 等）はメンバーではないので含める。
+        let key = (locked.name.clone(), locked.version.clone());
+        if workspace_keys.contains(&key) {
             continue;
+        }
+        let dir = match locked.source.as_deref() {
+            Some(source) => home.find(source, &locked.name, &locked.version),
+            None => path_dirs.get(&key).cloned(),
         };
-        let Some(dir) = home.find(source, &locked.name, &locked.version) else {
+        let Some(dir) = dir else {
             missing.push(format!("{} {}", locked.name, locked.version));
             continue;
         };
@@ -196,6 +222,56 @@ fn main() {
         catalog.packages.len(),
         catalog.texts.len()
     );
+}
+
+/// (name, version) の組。
+type NameVersion = (String, String);
+
+/// `cargo metadata` から (ワークスペースメンバーの (name, version) 一式,
+/// source の無い path 依存の (name, version) → クレートディレクトリ) を作る。
+fn metadata_member_and_path_dirs(
+    root: &Path,
+) -> (HashSet<NameVersion>, HashMap<NameVersion, PathBuf>) {
+    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let run = |offline: bool| {
+        let mut cmd = std::process::Command::new(&cargo);
+        cmd.arg("metadata")
+            .args(["--format-version", "1", "--locked"])
+            .current_dir(root);
+        if offline {
+            cmd.arg("--offline");
+        }
+        cmd.output()
+    };
+    let output = match run(true) {
+        Ok(out) if out.status.success() => out,
+        _ => run(false).expect("cargo metadata を実行できない"),
+    };
+    assert!(
+        output.status.success(),
+        "cargo metadata が失敗した: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: Metadata =
+        serde_json::from_slice(&output.stdout).expect("cargo metadata の出力を解釈できない");
+    let member_ids: HashSet<&str> = metadata
+        .workspace_members
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let mut workspace_keys = HashSet::new();
+    let mut path_dirs = HashMap::new();
+    for package in &metadata.packages {
+        let key = (package.name.clone(), package.version.clone());
+        if member_ids.contains(package.id.as_str()) {
+            workspace_keys.insert(key);
+        } else if package.source.is_none() {
+            let dir = PathBuf::from(&package.manifest_path);
+            let dir = dir.parent().expect("manifest_path に親が無い").to_path_buf();
+            path_dirs.insert(key, dir);
+        }
+    }
+    (workspace_keys, path_dirs)
 }
 
 /// ローカルの cargo キャッシュ（依存のソースが展開されている場所）。
