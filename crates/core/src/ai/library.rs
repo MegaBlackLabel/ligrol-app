@@ -326,7 +326,7 @@ pub fn get_book(pool: &SqlitePool, ctx: &AiContext, book_id: &str) -> Result<Boo
         .collect();
     let text = match documents::get_document_by_book_id(pool, book_id)? {
         Some(document) => {
-            let key = key_for_read(&crate::secrets::SecretStore::new());
+            let key = key_for_read(&ctx.secrets);
             text_index_status(pool, &document.id, key.as_ref())?
         }
         None => Default::default(),

@@ -162,9 +162,9 @@ Windows の MSIX（Store / サイドロード）は `WindowsApps` 直下の exe 
 - 鍵が無いのに sub がある: **fail-closed**（`owner_unknown`）
 - `is_hidden` の本は検索・詳細・本文・表紙から除外
 - スコープ OFF のツールは `tools/list` に出さない
-- macOS の DB 鍵と pack ルート鍵は **data protection keychain** の共有グループ
-  （`98246DV5S4.com.megablacklabel.ligrol.shared`）に置く。`ligrol-mcp` は
-  app-like bundle として同じ entitlements / provisioning profile を持ち、
+- macOS の DB 鍵・所有者判定用の Google プロフィール（`google-profile`）・pack ルート鍵は
+  **data protection keychain** の共有グループ（`98246DV5S4.com.megablacklabel.ligrol.shared`）
+  に置く。`ligrol-mcp` は app-like bundle として同じ entitlements / provisioning profile を持ち、
   プロンプト無しで読む（file-based keychain の ACL は実行ファイル単位で別扱いになるため）
 - 初回起動時に旧 file-based keychain から共有グループへ移行する。MCP は旧 keychain を
   読まない（読むと許可プロンプトが出るため fail-closed）

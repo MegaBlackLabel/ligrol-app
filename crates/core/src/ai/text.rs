@@ -2,7 +2,6 @@
 
 use crate::ai::{AiContext, AiError, Page, TextMatch, TextSegment, key_for_read, library};
 use crate::db::{SqlitePool, books, documents};
-use crate::secrets::SecretStore;
 
 fn segment_kind(source: &str) -> &'static str {
     if source == "epub" { "section" } else { "page" }
@@ -49,7 +48,7 @@ pub fn get_book_text(
     let Some(document) = documents::get_document_by_book_id(pool, book_id)? else {
         return Err(AiError::TextUnavailable);
     };
-    let key = key_for_read(&SecretStore::new());
+    let key = key_for_read(&ctx.secrets);
     let rows = documents::all_text_rows_for_document(pool, &document.id, key.as_ref())?;
     let from = from.unwrap_or(0);
     let to = to.unwrap_or(i64::MAX);
@@ -114,7 +113,7 @@ pub fn search_text(
         }
         book_ids.to_vec()
     };
-    let key = key_for_read(&SecretStore::new());
+    let key = key_for_read(&ctx.secrets);
     let limit = limit.unwrap_or(20).clamp(1, 50) as usize;
     let offset = library::decode_cursor(cursor)?;
     // 次の有無を判定するため 1 件多く集める。
