@@ -24,6 +24,9 @@
   クリーンな環境では MCP が Keychain の許可プロンプトを出していた。初回起動時に
   旧 keychain から移行し、以後は DB 鍵・`google-profile`・pack ルート鍵をプロンプト無しで読める。
   AI 読み取り経路（本文・表紙）も旧 file-based keychain へフォールバックしないよう統一した。
+- MCP の付箋読み書き（`ligrol_list_notes` / `ligrol_add_note` / `ligrol_remove_note`）も
+  読み取り専用の DB 鍵を使い、鍵が無いときに鍵を生成・保存せず `owner_unknown` で
+  fail-closed にするようにした。
 
 ## [0.3.13] - 2026-11-29
 

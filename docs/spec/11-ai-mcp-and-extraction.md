@@ -160,6 +160,9 @@ Windows の MSIX（Store / サイドロード）は `WindowsApps` 直下の exe 
 - ログイン中: `books.owner_sub` を復号して一致する本だけ
 - 未ログイン: `owner_sub IS NULL` の本だけ
 - 鍵が無いのに sub がある: **fail-closed**（`owner_unknown`）
+- AI の本文・付箋経路は既存の DB 鍵を読み取り専用で使う（`try_db_key`）。鍵が無いときに
+  新規生成・保存や旧 file-based keychain へのフォールバックをせず、`owner_unknown` で
+  fail-closed にする（MCP は秘密を書き込まない）
 - `is_hidden` の本は検索・詳細・本文・表紙から除外
 - スコープ OFF のツールは `tools/list` に出さない
 - macOS の DB 鍵・所有者判定用の Google プロフィール（`google-profile`）・pack ルート鍵は

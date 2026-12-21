@@ -92,8 +92,17 @@ pub struct PageNoteInput<'a> {
 /// （fail-closed）。
 pub fn upsert(pool: &SqlitePool, note: &PageNoteInput<'_>) -> Result<(), sqlx::Error> {
     let key = column_crypto::db_key()?;
+    upsert_with_key(pool, note, &key)
+}
+
+/// 鍵を指定して付箋を追加 / 更新する（AI のように鍵を生成したくない呼び出し用）。
+pub fn upsert_with_key(
+    pool: &SqlitePool,
+    note: &PageNoteInput<'_>,
+    key: &[u8; 32],
+) -> Result<(), sqlx::Error> {
     let memo = column_crypto::encrypt_str(
-        &key,
+        key,
         &column_crypto::aad_page_notes(note.book_id, note.content_id, note.page, "memo"),
         note.memo,
     )?;
@@ -152,6 +161,17 @@ pub fn get_for_page(
     page: i64,
 ) -> Result<Option<PageNote>, sqlx::Error> {
     let key = column_crypto::db_key()?;
+    get_for_page_with_key(pool, book_id, content_id, page, &key)
+}
+
+/// 鍵を指定して指定ページの付箋を読む（AI 用。鍵を生成しない）。
+pub fn get_for_page_with_key(
+    pool: &SqlitePool,
+    book_id: &str,
+    content_id: &str,
+    page: i64,
+    key: &[u8; 32],
+) -> Result<Option<PageNote>, sqlx::Error> {
     crate::db::block_on(async {
         sqlx::query(
             "SELECT id, book_id, content_id, page, memo, spread_side, is_active, created_at, \
@@ -164,7 +184,7 @@ pub fn get_for_page(
         .fetch_optional(pool)
         .await
     })
-    .map(|row| row.map(|row| row_to_note(row, &key)))
+    .map(|row| row.map(|row| row_to_note(row, key)))
 }
 
 /// 付箋を持つページ番号（0-indexed）の集合。リーダーがページ画像に印を出すために使う。
@@ -193,6 +213,14 @@ pub fn noted_pages(
 /// 付箋を **追加が新しい順** に返す（付箋項目画面用）。メモは復号して返す。
 pub fn list_newest_first(pool: &SqlitePool) -> Result<Vec<PageNote>, sqlx::Error> {
     let key = column_crypto::db_key()?;
+    list_newest_first_with_key(pool, &key)
+}
+
+/// 鍵を指定して付箋を新しい順に返す（AI 用。鍵を生成しない）。
+pub fn list_newest_first_with_key(
+    pool: &SqlitePool,
+    key: &[u8; 32],
+) -> Result<Vec<PageNote>, sqlx::Error> {
     let rows = crate::db::block_on(async {
         sqlx::query(
             "SELECT id, book_id, content_id, page, memo, spread_side, is_active, created_at, \
@@ -204,7 +232,7 @@ pub fn list_newest_first(pool: &SqlitePool) -> Result<Vec<PageNote>, sqlx::Error
     })?;
     Ok(rows
         .into_iter()
-        .map(|row| row_to_note(row, &key))
+        .map(|row| row_to_note(row, key))
         .collect())
 }
 

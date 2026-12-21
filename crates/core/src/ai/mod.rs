@@ -711,4 +711,26 @@ mod tests {
         assert_eq!(*spy.loads.lock().unwrap(), 2);
         assert_eq!(*spy.saves.lock().unwrap(), 0, "MCP は秘密を書き込まない");
     }
+
+    /// AI の付箋経路は DB 鍵が無いときに鍵を生成・保存せず、fail-closed で失敗する。
+    #[test]
+    fn ai_notes_do_not_generate_db_key_when_missing() {
+        SecretStore::use_memory_backend();
+        let spy = Arc::new(SpyShared::default());
+        let store = SecretStore::for_test(Some(spy.clone()), false);
+        let ctx = AiContext::from_secrets(&store, AiScopes::all_for_tests());
+        let pool = crate::db::test_pool();
+
+        let list_err = notes::list_notes(&pool, &ctx, None, None).unwrap_err();
+        assert!(
+            matches!(list_err, AiError::OwnerUnknown),
+            "DB 鍵が無いとき list_notes は owner_unknown で失敗すること: {list_err:?}"
+        );
+        let add_err = notes::add_note(&pool, &ctx, "missing-book", "", 1, "memo", None).unwrap_err();
+        assert!(
+            matches!(add_err, AiError::OwnerUnknown),
+            "DB 鍵が無いとき add_note は鍵を生成せず owner_unknown で失敗すること: {add_err:?}"
+        );
+        assert_eq!(*spy.saves.lock().unwrap(), 0, "MCP は秘密を書き込まない");
+    }
 }
