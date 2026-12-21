@@ -41,11 +41,12 @@ impl TagEditDialog {
         cx.spawn(async move |cx| {
             cx.open_window(
                 gpui_kit::component::TitleBar::window_options(),
-                |window, cx| {
+                move |window, cx| {
                     let dialog = cx.new(|cx| TagEditDialog::new(cx, book_id.clone()));
                     cx.new(|cx| gpui_kit::component::Root::new(dialog, window, cx))
                 },
             )
+            .await
             .expect("failed to open tag edit window");
         })
         .detach();

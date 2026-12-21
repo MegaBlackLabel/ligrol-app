@@ -85,7 +85,7 @@ jobs:
           echo "v=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}"
 
-      - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
         with:
           targets: ${{ matrix.target }}
 

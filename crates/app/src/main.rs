@@ -189,6 +189,7 @@ fn main() {
                         .lock() = Some(workspace.downgrade());
                     cx.new(|cx| Root::new(workspace, window, cx).bg(cx.theme().background))
                 })
+                .await
                 .unwrap_or_else(|e| panic!("failed to open window: {e:?}"));
             })
             .detach();

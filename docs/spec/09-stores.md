@@ -270,7 +270,7 @@ Cookie の `Domain` / `Path` / `Secure` / 期限は `CookieEntry` に保存し�
 |---|---|---|
 | `AuthProvider::Dlsite` | 設定／本棚からログインモーダルを開くアクション | `crates/app/src/views/auth.rs:104` |
 | `DlsiteLoginView::new(window, cx)` | WebView 生成 → 監視タスク開始 | `crates/app/src/views/dlsite_login.rs:35-43` |
-| `try_create_webview(window, cx) -> Option<Entity<WebView>>` | `lb_wry::WebViewBuilder` で WebView を作り、初期 URL を読み込む | `crates/app/src/views/dlsite_login.rs:45-80` |
+| `try_create_webview(window, cx) -> Option<Entity<WebView>>` | `wry::WebViewBuilder` で WebView を作り、初期 URL を読み込む | `crates/app/src/views/dlsite_login.rs:45-80` |
 | `start_url_check(&mut self, cx)` | 1 秒間隔の URL 監視ループを `cx.spawn`（`detach`） | `crates/app/src/views/dlsite_login.rs:82-109` |
 | `check_login(&mut self, cx) -> bool` | Cookie 収集（収集元ホスト別）・認証判定・永続化・`DlsiteLoginDone` 発行 | `crates/app/src/views/dlsite_login.rs:112-171` |
 | `show` / `close` | モーダル表示／非表示（`check_generation` を増やして旧監視ループを無効化）、`close` は `DlsiteLoginCancelled` を発行 | `crates/app/src/views/dlsite_login.rs:177-182`, `:238-239` |
@@ -278,7 +278,7 @@ Cookie の `Domain` / `Path` / `Secure` / 期限は `CookieEntry` に保存し�
 
 #### 2.2 番号付きログイン手順
 
-1. モーダル生成時（`new`）に WebView を作成。ビルダは `lb_wry::WebViewBuilder::new().with_incognito(true)`（**非永続 = メモリのみ**。永続ストアだと SSO で自動再ログインされるため使わない旨コメント）。`#[cfg(debug_assertions)]` のときだけ `with_devtools(true)`。`crates/app/src/views/dlsite_login.rs:48-49`
+1. モーダル生成時（`new`）に WebView を作成。ビルダは `wry::WebViewBuilder::new().with_incognito(true)`（**非永続 = メモリのみ**。永続ストアだと SSO で自動再ログインされるため使わない旨コメント）。`#[cfg(debug_assertions)]` のときだけ `with_devtools(true)`。`crates/app/src/views/dlsite_login.rs:48-49`
 2. `window.window_handle()` 取得失敗／`build()` 失敗時は `log::error!` して `None`（WebView なし＝監視は常に false）。`crates/app/src/views/dlsite_login.rs:53-66`
 3. 初期 URL を読み込む（**ストアのログインルート**）: `https://www.dlsite.com/home/login/=/skip_register/1/_query/https://www.dlsite.com/home/mypage`。直後に `hide()`。`crates/app/src/views/dlsite_login.rs:68-79`
 4. `start_url_check` が `check_generation` をインクリメントし、`cx.entity().downgrade()`（WeakEntity）でループを起動。`background_executor().timer(Duration::from_secs(1))` = **1 秒周期**。`crates/app/src/views/dlsite_login.rs:82-90`, `:87-91`
@@ -294,7 +294,7 @@ Cookie の `Domain` / `Path` / `Secure` / 期限は `CookieEntry` に保存し�
 
 | 項目 | 事実 | アンカー |
 |---|---|---|
-| 取得方法 | **アプリ内 WebView（gpui-webview / lb_wry）**。HTTP ログイン（フォーム POST）は行わない | `crates/app/src/views/dlsite_login.rs:1-2`, `:39-74` |
+| 取得方法 | **アプリ内 WebView（gpui-webview / wry）**。HTTP ログイン（フォーム POST）は行わない | `crates/app/src/views/dlsite_login.rs:1-2`, `:39-74` |
 | セッション Cookie 名（必須） | `__DLsite_SID` | `crates/app/src/views/dlsite_login.rs:155` |
 | 認証 ID Cookie（どちらか必須） | `uhashjp` または `uid_jp` | `crates/app/src/views/dlsite_login.rs:155-161` |
 | ダウンロード用 Cookie | `jwt`（DL の 302 `Set-Cookie` から捕捉。セッションには保存せず、CDN 以降のホップのヘッダにだけ載せる）。**CDN へはこの `jwt` と「CDN 向けに収集した Cookie」だけを送り、www のセッション Cookie は送らない** | `crates/core/src/dlsite/client.rs:364-368`, `:370-386` |
@@ -557,7 +557,7 @@ Cookie の `Domain` / `Path` / `Secure` / 期限は `CookieEntry` に保存し�
 
 #### 2.1 方式の要約
 
-- **アプリ内 WebView（`gpui-webview` / `lb_wry`）による手動ログイン**。HTTP ログイン実装・パスワード送信コードは存在しない（`crates/app/src/views/fanza_login.rs` が唯一のログイン実装）。
+- **アプリ内 WebView（`gpui-webview` / `wry`）による手動ログイン**。HTTP ログイン実装・パスワード送信コードは存在しない（`crates/app/src/views/fanza_login.rs` が唯一のログイン実装）。
 - WebView は **incognito（non-persistent）ストア**で生成（永続ストアだと SSO で自動再ログインされ、ログアウトが効かないように見えるため）: `crates/app/src/views/fanza_login.rs:38-40`。
 - デバッグビルドでは devtools 有効: `crates/app/src/views/fanza_login.rs:41-42`。
 - 起点 URL: `https://www.dmm.co.jp/dc/-/mylibrary/`: `crates/app/src/views/fanza_login.rs:61`。
@@ -921,7 +921,7 @@ Cookie の `Domain` / `Path` / `Secure` / 期限は `CookieEntry` に保存し�
 1. `AuthDialog` が `AuthProvider::Booth` を受けると `show_booth_login = true` `crates/app/src/views/auth.rs:102`。
 2. render 後の `cx.defer_in` で `BoothLoginView::new(window, cx)` を生成（ウィンドウ借用中の RefCell 再入で固まるのを避けるため） `crates/app/src/views/auth.rs:142-145`。
 3. `BoothLoginView::new` は `try_create_webview` → 失敗しても `None` で続行（backdrop のみ描画） → `start_url_check(cx)` 開始 `crates/app/src/views/booth_login.rs:28-39`。
-4. WebView 生成: `lb_wry::WebViewBuilder::new().with_incognito(true)`（Cookie はメモリのみ、永続ストアにしない）、`#[cfg(debug_assertions)]` では `with_devtools(true)`、`window.window_handle()` を要求 `crates/app/src/views/booth_login.rs:46-62`。
+4. WebView 生成: `wry::WebViewBuilder::new().with_incognito(true)`（Cookie はメモリのみ、永続ストアにしない）、`#[cfg(debug_assertions)]` では `with_devtools(true)`、`window.window_handle()` を要求 `crates/app/src/views/booth_login.rs:46-62`。
 5. 初期 URL: `https://booth.pm/users/sign_in` を `load_url`、その後 `hide()`（モーダルを開くまで非表示） `crates/app/src/views/booth_login.rs:64-68`。ユーザーは WebView 内で pixiv OAuth ログインを完了する。
 6. `show()` で WebView を `show()` し、`check_generation` を進めて URL 監視を再開 `crates/app/src/views/booth_login.rs:158-164`。
 7. URL 監視タスク（`start_url_check`）: `cx.entity().downgrade()` の弱参照で 1 秒ごとに `check_login` を呼ぶ。ビューが drop されると `handle.update` が `Err` を返しループ終了（リーク防止） `crates/app/src/views/booth_login.rs:74-99`。
@@ -1442,7 +1442,7 @@ Cookie の `Domain` / `Path` / `Secure` / 期限は `CookieEntry` に保存し�
 | 段階 | 内容 | アンカー |
 |---|---|---|
 | ビュー生成 | `TbfLoginView::new(window, cx)` が WebView を作り、`https://techbookfest.org/user/signin` をロード、非表示にする | `crates/app/src/views/tbf_login.rs:29-42`, `:33` |
-| WebView 実装 | `lb_wry::WebViewBuilder`（`#[cfg(debug_assertions)]` では `with_devtools(true)`）。**`incognito=false`（永続プロファイル。技術書典には SSO の自動再ログインが無く、Cookie 収集だけに使うため）。window.window_handle()` 失敗時は `webview = None` を返す | `crates/app/src/views/tbf_login.rs:46-67`, `:48-49`, `:50-58` |
+| WebView 実装 | `wry::WebViewBuilder`（`#[cfg(debug_assertions)]` では `with_devtools(true)`）。**`incognito=false`（永続プロファイル。技術書典には SSO の自動再ログインが無く、Cookie 収集だけに使うため）。window.window_handle()` 失敗時は `webview = None` を返す | `crates/app/src/views/tbf_login.rs:46-67`, `:48-49`, `:50-58` |
 | 保存データの消去 | ログアウト時に非 incognito の既定プロファイルを `clear_all_browsing_data()` で消す（`views::clear_login_webview_data`）。ログイン WebView はモーダルを閉じると破棄済みなので、同じ既定プロファイルの**一時 WebView** を作って消し、消去が走る猶予（3 秒）をおいて破棄する。**wry は消去の完了を知らせない**ため、結果は「呼べたか」だけ（生成失敗も `Err` として通知する） | `crates/app/src/views/mod.rs`、`crates/app/src/views/settings.rs`、`docs/logout.md` |
 | 表示/非表示 | `show()` で `WebView::show()` + `check_generation += 1` + 監視再開。`close()` で `check_generation += 1`（監視停止）+ 非表示 + Entity を `take()` | `crates/app/src/views/tbf_login.rs:70-84` |
 | モーダル起動 | `AuthDialog::ensure_states` が `cx.defer_in` で `TbfLoginView` を生成（render 後の defer で RefCell 再入を回避）。`AuthDialog::login_tbf` / `open_with_provider(TechBookFest)` が `show_tbf_login = true` にする | `crates/app/src/views/auth.rs:283-311`, `:320-323`, `:92-105` |

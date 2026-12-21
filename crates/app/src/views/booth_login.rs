@@ -314,12 +314,12 @@ impl BoothLoginView {
             geometry.webview_height
         );
         webview.update(cx, |view, _| {
-            let _ = view.raw().set_bounds(lb_wry::Rect {
-                position: lb_wry::dpi::Position::Physical(lb_wry::dpi::PhysicalPosition::new(
+            let _ = view.raw().set_bounds(wry::Rect {
+                position: wry::dpi::Position::Physical(wry::dpi::PhysicalPosition::new(
                     geometry.webview_left as i32,
                     geometry.webview_top as i32,
                 )),
-                size: lb_wry::dpi::Size::Physical(lb_wry::dpi::PhysicalSize::new(
+                size: wry::dpi::Size::Physical(wry::dpi::PhysicalSize::new(
                     geometry.webview_width as u32,
                     geometry.webview_height as u32,
                 )),

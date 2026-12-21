@@ -146,7 +146,7 @@ fn create_login_webview_reported<T: 'static>(
     on_result: impl FnOnce(&mut T, Option<Entity<WebView>>, &mut Window, &mut Context<T>) + 'static,
 ) {
     let build = move || {
-        let builder = lb_wry::WebViewBuilder::new().with_incognito(incognito);
+        let builder = wry::WebViewBuilder::new().with_incognito(incognito);
         #[cfg(debug_assertions)]
         let builder = builder.with_devtools(true);
         builder
@@ -208,7 +208,7 @@ fn create_login_webview_reported<T: 'static>(
         // Windows と同じく**タスクへ出す**。macOS の wry はメッセージループを回さないので
         // 借用衝突は起きないが、**親の NSView がウィンドウに載っていない**状態で作ると、
         // wry が `ns_view.window().unwrap()` で panic して**アプリごと abort する**
-        // （実測: ログインモーダルを開いた瞬間。lb-wry 0.53.3 の wkwebview/mod.rs:383）。
+        // （実測: ログインモーダルを開いた瞬間。wry 0.57.4 の wkwebview/mod.rs:434,663）。
         // タスクに出しても、モーダルの NSView が載るまでは nil のままなので、
         // モーダルを開き直したときは 500ms では足りなかった（実測: 1 回目のログインは
         // 載ったが、同期失敗で開き直した 2 回目は 10 回 × 50ms で打ち切られ、WebView が
@@ -253,7 +253,7 @@ fn create_login_webview_reported<T: 'static>(
             log::info!("webview: 親ビューがウィンドウに載ったので作る（{attempts} 回目で載った）");
             let _ = weak.update_in(cx, |this, window, cx| {
                 // ★build の直前にもう一度判定する。ループで true でもここの時点で false なら
-                // 「ガードと build が食い違っている」＝ lb-wry の `window().unwrap()` で落ちる。
+                // 「ガードと build が食い違っている」＝ wry の `window().unwrap()` で落ちる。
                 // 判定と build が同じクロージャ内なので、ここが唯一の真実になる。
                 if !login_view_is_in_window(window) {
                     log::error!(
@@ -267,7 +267,7 @@ fn create_login_webview_reported<T: 'static>(
                 // あるため、生のハンドルを返すトレイトメソッドを明示的に選ぶ。
                 use raw_window_handle::HasWindowHandle;
                 // ★`build` ではなく **`build_as_child`**。`build` は `is_child=false` で生成され、
-                // （lb-wry wkwebview/mod.rs:634-651）`ns_window.setContentView(parent_view)` で
+                // （wry 0.57.4 の wkwebview/mod.rs:743）`ns_window.setContentView(parent_view)` で
                 // **ウィンドウの contentView を wry の親ビューへ差し替える**（gpui のビューが窓から
                 // 外れる）。`Drop` は `removeFromSuperview` だけで contentView を戻さないため、
                 // 一時 WebView（ログアウト時の保存データ消去）を捨てた後に**空の contentView が残り
@@ -294,8 +294,8 @@ fn create_login_webview_reported<T: 'static>(
 
 /// ログイン WebView を作る前に、親の NSView が**実際にウィンドウに属しているか**を確かめる。
 ///
-/// `lb-wry` は `ns_view.window().unwrap()` を通るため、属していない（nil）まま渡すと
-/// アプリごと abort する（lb-wry 0.53.3 の wkwebview/mod.rs:383）。
+/// `wry` は `ns_view.window().unwrap()` を通るため、属していない（nil）まま渡すと
+/// アプリごと abort する（wry 0.57.4 の wkwebview/mod.rs:434,663）。
 #[cfg(target_os = "macos")]
 fn login_view_is_in_window(window: &mut Window) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -399,10 +399,10 @@ pub(crate) fn clear_login_webview_data<T: 'static>(
 /// 生成済み WebView を gpui の entity にして、初期 URL を開いて隠す。
 ///
 /// Linux は `gpui_webview::WebView::build` が返す entity を直接使うため、この経路
-/// （lb-wry の生 WebView を包む）は Windows / macOS だけで使う。
+/// （wry の生 WebView を包む）は Windows / macOS だけで使う。
 #[cfg(any(windows, target_os = "macos"))]
 fn attach_webview(
-    webview: lb_wry::WebView,
+    webview: wry::WebView,
     initial_url: &str,
     window: &mut Window,
     cx: &mut App,
@@ -610,10 +610,10 @@ fn host_is_related_to_any(host: &str, origin_hosts: &[String]) -> bool {
 /// 返す（そのまま保つ。送信先の判定は `HostScopedCookies::header_for_url` が行う）。
 /// 期限は Unix 秒へ落とす（セッション Cookie は `None`）。
 pub(crate) fn cookie_entry(
-    cookie: &lb_wry::cookie::Cookie<'_>,
+    cookie: &wry::cookie::Cookie<'_>,
 ) -> ligrol_core::session_cookies::CookieEntry {
     let expires = match cookie.expires() {
-        Some(lb_wry::cookie::Expiration::DateTime(datetime)) => Some(datetime.unix_timestamp()),
+        Some(wry::cookie::Expiration::DateTime(datetime)) => Some(datetime.unix_timestamp()),
         // `Session` / 期限なし = セッション Cookie
         _ => None,
     };
